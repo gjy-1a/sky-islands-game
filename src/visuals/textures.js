@@ -219,6 +219,27 @@ export function createProceduralTextures() {
   sailCtx.fillRect(0, sailSize * 0.67, sailSize, 4);
   const sailMap = finalizeColorTex(sailCanvas, 1, 1);
 
+  // 7. Delicate blossom / spirit petal sprite
+  const petalSize = 64;
+  const petalCanvas = makeCanvas(petalSize);
+  const pCtx = petalCanvas.getContext('2d');
+  pCtx.save();
+  pCtx.translate(32, 32);
+  pCtx.rotate(-0.35);
+  const pGrad = pCtx.createRadialGradient(-4, -6, 2, 0, 0, 26);
+  pGrad.addColorStop(0.0, 'rgba(255, 248, 250, 1)');
+  pGrad.addColorStop(0.55, 'rgba(255, 192, 206, 0.92)');
+  pGrad.addColorStop(1.0, 'rgba(238, 134, 158, 0.0)');
+  pCtx.fillStyle = pGrad;
+  pCtx.beginPath();
+  pCtx.moveTo(0, -24);
+  pCtx.bezierCurveTo(18, -14, 16, 16, 0, 24);
+  pCtx.bezierCurveTo(-16, 16, -18, -14, 0, -24);
+  pCtx.fill();
+  pCtx.restore();
+  const petalSprite = new THREE.CanvasTexture(petalCanvas);
+  petalSprite.colorSpace = THREE.SRGBColorSpace;
+
   return {
     rockMap,
     rockNormal,
@@ -229,5 +250,6 @@ export function createProceduralTextures() {
     cloudPuff,
     glowSprite,
     sailMap,
+    petalSprite,
   };
 }

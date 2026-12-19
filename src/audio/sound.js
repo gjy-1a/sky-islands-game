@@ -1,6 +1,8 @@
 // Procedural Web Audio API soundscape (zero external audio files needed)
+// Enhanced with Generative Pentatonic Sky Wind-Harp, Rain Patter, Air-Dash, Barrel-Roll, Grapple & Fanfare!
 
 const PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66];
+const HARP_NOTES = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
 
 export function createSoundEngine() {
   let ctx = null;
@@ -9,8 +11,32 @@ export function createSoundEngine() {
   let windFilter = null;
   let padGain = null;
   let wfGain = null;
+  let rainGain = null;
   let muted = false;
   let unlocked = false;
+  let harpTimer = null;
+
+  function scheduleHarpPluck() {
+    if (!unlocked || !ctx) return;
+    const delay = 3200 + Math.random() * 3800;
+    harpTimer = window.setTimeout(() => {
+      if (unlocked && !muted && ctx && ctx.state === 'running') {
+        const now = ctx.currentTime;
+        const f = HARP_NOTES[Math.floor(Math.random() * HARP_NOTES.length)];
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, now);
+        g.gain.setValueAtTime(0.0005, now);
+        g.gain.exponentialRampToValueAtTime(0.045, now + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0005, now + 2.2);
+        osc.connect(g).connect(master);
+        osc.start(now);
+        osc.stop(now + 2.3);
+      }
+      scheduleHarpPluck();
+    }, delay);
+  }
 
   function ensureStarted() {
     if (unlocked) {
@@ -52,7 +78,7 @@ export function createSoundEngine() {
     windSrc.connect(windFilter).connect(windGain).connect(master);
     windSrc.start();
 
-    // Soft distant waterfall roar loop (proximity scaled)
+    // Soft distant waterfall roar loop
     const wfSrc = ctx.createBufferSource();
     wfSrc.buffer = noiseBuf;
     wfSrc.loop = true;
@@ -64,9 +90,22 @@ export function createSoundEngine() {
     wfSrc.connect(wfFilter).connect(wfGain).connect(master);
     wfSrc.start();
 
-    // Warm floating ambient harmonic pad (Fmaj7 / open fifth serenity)
+    // Gentle high-band rain patter loop (active during 云雨虹桥 weather!)
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = noiseBuf;
+    rainSrc.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'bandpass';
+    rainFilter.frequency.value = 1850;
+    rainFilter.Q.value = 0.7;
+    rainGain = ctx.createGain();
+    rainGain.gain.value = 0.0;
+    rainSrc.connect(rainFilter).connect(rainGain).connect(master);
+    rainSrc.start();
+
+    // Warm floating ambient harmonic pad (Fmaj7 serenity)
     padGain = ctx.createGain();
-    padGain.gain.value = 0.045;
+    padGain.gain.value = 0.042;
     const padFilter = ctx.createBiquadFilter();
     padFilter.type = 'lowpass';
     padFilter.frequency.value = 460;
@@ -82,6 +121,7 @@ export function createSoundEngine() {
     });
 
     unlocked = true;
+    scheduleHarpPluck();
   }
 
   function setMuted(val) {
@@ -89,6 +129,11 @@ export function createSoundEngine() {
     if (master && ctx) {
       master.gain.setTargetAtTime(muted ? 0 : 0.65, ctx.currentTime, 0.08);
     }
+  }
+
+  function setRainIntensity(factor) {
+    if (!unlocked || !ctx || !rainGain) return;
+    rainGain.gain.setTargetAtTime(Math.max(0, Math.min(0.14, factor * 0.14)), ctx.currentTime, 0.25);
   }
 
   function updateFlight(speed, inThermal, nearWaterfallFactor) {
@@ -125,7 +170,24 @@ export function createSoundEngine() {
     osc.start(now);
     osc2.start(now);
     osc.stop(now + 0.68);
-    osc2.stop(now + 0.68);
+    osc.stop(now + 0.68);
+  }
+
+  function playLotus() {
+    if (!unlocked || muted || !ctx) return;
+    const now = ctx.currentTime;
+    [587.33, 880.0, 1174.66].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + idx * 0.05);
+      g.gain.setValueAtTime(0.001, now + idx * 0.05);
+      g.gain.exponentialRampToValueAtTime(0.15, now + idx * 0.05 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+      osc.connect(g).connect(master);
+      osc.start(now + idx * 0.05);
+      osc.stop(now + 1.2);
+    });
   }
 
   function playRingBoost() {
@@ -147,7 +209,6 @@ export function createSoundEngine() {
   function playBeaconLit() {
     if (!unlocked || muted || !ctx) return;
     const now = ctx.currentTime;
-    // Resonant warm temple bell / maj9 chord swell
     [261.63, 329.63, 392.0, 523.25, 587.33].forEach((f, idx) => {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
@@ -176,6 +237,74 @@ export function createSoundEngine() {
     osc.connect(g).connect(master);
     osc.start(now);
     osc.stop(now + 0.2);
+  }
+
+  function playDash() {
+    if (!unlocked || muted || !ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(1040, now + 0.16);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.exponentialRampToValueAtTime(0.18, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(g).connect(master);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
+  function playRoll() {
+    if (!unlocked || muted || !ctx) return;
+    const now = ctx.currentTime;
+    [329.63, 493.88].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.45, now + 0.35);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.exponentialRampToValueAtTime(0.13, now + 0.05 + idx * 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(g).connect(master);
+      osc.start(now);
+      osc.stop(now + 0.48);
+    });
+  }
+
+  function playGrapple() {
+    if (!unlocked || muted || !ctx) return;
+    const now = ctx.currentTime;
+    [392.0, 523.25, 659.25, 783.99].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + i * 0.04);
+      g.gain.setValueAtTime(0.001, now + i * 0.04);
+      g.gain.exponentialRampToValueAtTime(0.14, now + i * 0.04 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(g).connect(master);
+      osc.start(now + i * 0.04);
+      osc.stop(now + 0.48);
+    });
+  }
+
+  function playAchievement() {
+    if (!unlocked || muted || !ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now + i * 0.09);
+      g.gain.setValueAtTime(0.001, now + i * 0.09);
+      g.gain.exponentialRampToValueAtTime(0.16, now + i * 0.09 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.3);
+      osc.connect(g).connect(master);
+      osc.start(now + i * 0.09);
+      osc.stop(now + 1.35);
+    });
   }
 
   function playLand() {
@@ -266,11 +395,17 @@ export function createSoundEngine() {
     ensureStarted,
     setMuted,
     isMuted: () => muted,
+    setRainIntensity,
     updateFlight,
     playCrystal,
+    playLotus,
     playRingBoost,
     playBeaconLit,
     playJump,
+    playDash,
+    playRoll,
+    playGrapple,
+    playAchievement,
     playLand,
     playBounce,
     playCheckpoint,

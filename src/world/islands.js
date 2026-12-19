@@ -765,9 +765,22 @@ export function createWorldIslands(scene, textures) {
     const dummy = new THREE.Object3D();
     for (let g = 0; g < tuftCount; g++) {
       const a = rand() * Math.PI * 2;
-      const d = def.radius * (0.14 + Math.sqrt(rand()) * 0.68);
+      const d = def.radius * (0.28 + Math.sqrt(rand()) * 0.54);
       const gx = Math.cos(a) * d;
       const gz = Math.sin(a) * d;
+      // Keep grass blades off marble sanctuary floors and pond water!
+      let inPond = false;
+      if (def.hasPond && def.waterfallAngle !== null) {
+        const px = Math.cos(def.waterfallAngle) * def.radius * 0.45;
+        const pz = Math.sin(def.waterfallAngle) * def.radius * 0.45;
+        if (Math.hypot(gx - px, gz - pz) < 7.8) inPond = true;
+      }
+      if (inPond || Math.hypot(gx, gz) < 9.5) {
+        dummy.scale.set(0, 0, 0);
+        dummy.updateMatrix();
+        tufts.setMatrixAt(g, dummy.matrix);
+        continue;
+      }
       const gy = sampleIslandTopHeight(def, gx, gz);
       dummy.position.set(gx, gy - 0.12, gz);
       dummy.rotation.set((rand() - 0.5) * 0.22, rand() * Math.PI, (rand() - 0.5) * 0.22);
@@ -821,6 +834,7 @@ export function createWorldIslands(scene, textures) {
   }
 
   // Connect nearby islands/islets with sagging rope bridges
+  const bridgeSegs = [];
   for (const link of BRIDGE_LINKS) {
     const a = byId.get(link.from);
     const b = SATELLITE_ISLETS[link.toIndex];
@@ -828,6 +842,8 @@ export function createWorldIslands(scene, textures) {
     const dir = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize();
     const pA = new THREE.Vector3(a.x + dir.x * (a.radius * 0.85), a.y + 0.5, a.z + dir.z * (a.radius * 0.85));
     const pB = new THREE.Vector3(b.x - dir.x * (b.radius * 0.8), b.y + 0.5, b.z - dir.z * (b.radius * 0.8));
+    const dist = pA.distanceTo(pB);
+    bridgeSegs.push({ a: pA, b: pB, sag: Math.min(5.5, dist * 0.14) });
     worldGroup.add(buildRopeBridge(pA, pB, materials));
   }
 
@@ -854,6 +870,8 @@ export function createWorldIslands(scene, textures) {
   scene.add(worldGroup);
 
   return {
+    worldGroup,
+    bridgeSegs,
     beacons,
     waterfalls,
     islandColliders,

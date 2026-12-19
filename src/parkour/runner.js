@@ -606,7 +606,7 @@ export function createRunner(scene, textures) {
   frontFill.position.set(0, 1.9, -1.6);
   model.add(frontFill);
 
-  // Ground contact drop-shadow disc (essential for accurate 3D platform landings!)
+  // Ground contact drop-shadow disc + glowing projected landing reticle for crisp mid-air depth perception!
   const shadowGeo = new THREE.CircleGeometry(0.62, 18);
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -618,6 +618,34 @@ export function createRunner(scene, textures) {
   const dropShadow = new THREE.Mesh(shadowGeo, shadowMat);
   dropShadow.visible = false;
   scene.add(dropShadow);
+
+  const reticleGeo = new THREE.RingGeometry(0.64, 0.78, 24);
+  reticleGeo.rotateX(-Math.PI / 2);
+  const reticleMat = new THREE.MeshBasicMaterial({
+    color: '#7ef6ff',
+    transparent: true,
+    opacity: 0.0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const landingReticle = new THREE.Mesh(reticleGeo, reticleMat);
+  landingReticle.visible = false;
+  scene.add(landingReticle);
+
+  // Golden silk tether line for Aether Grapple ("牵星引")
+  const tetherGeo = new THREE.BufferGeometry();
+  tetherGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  const tetherMat = new THREE.LineBasicMaterial({
+    color: '#ffe88a',
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+  });
+  const tetherLine = new THREE.Line(tetherGeo, tetherMat);
+  tetherLine.frustumCulled = false;
+  tetherLine.visible = false;
+  scene.add(tetherLine);
 
   // Double-jump expanding wind ring effect
   const jumpRings = [];
@@ -638,7 +666,7 @@ export function createRunner(scene, textures) {
     jumpRings.push({ mesh, geo, mat, life: 0, maxLife: 0.44 });
   }
 
-  // Physics state (unchanged API!)
+  // Physics state (expanded with Celestial Air-Dash, Grapple Zip & Island Terrain Walk!)
   const state = {
     position: new THREE.Vector3(0, 42.8, 48),
     velocity: new THREE.Vector3(0, 0, 0),
@@ -648,6 +676,15 @@ export function createRunner(scene, textures) {
     coyoteTimer: 0,
     jumpBufferTimer: 0,
     queuedJump: false,
+    queuedDash: false,
+    queuedGrapple: false,
+    dashTimer: 0,
+    dashCooldown: 0,
+    dashDir: new THREE.Vector3(0, 0, -1),
+    grappleTarget: null,
+    grappleTimer: 0,
+    nearGrappleOrb: null,
+    onBoostStrip: false,
     respawnPos: new THREE.Vector3(0, 43.2, 48),
     lastJumpPressed: false,
     standingPlat: null,
@@ -659,7 +696,11 @@ export function createRunner(scene, textures) {
 
   function setVisible(v) {
     root.visible = v;
-    if (!v) dropShadow.visible = false;
+    if (!v) {
+      dropShadow.visible = false;
+      landingReticle.visible = false;
+      tetherLine.visible = false;
+    }
   }
 
   function resetToCheckpoint(pos = state.respawnPos) {
@@ -669,6 +710,11 @@ export function createRunner(scene, textures) {
     state.jumpsLeft = 2;
     state.coyoteTimer = 0.12;
     state.jumpBufferTimer = 0;
+    state.dashTimer = 0;
+    state.dashCooldown = 0;
+    state.grappleTarget = null;
+    state.grappleTimer = 0;
+    tetherLine.visible = false;
     state.standingPlat = null;
     state.invulnTimer = 0.4;
     root.position.copy(state.position);
@@ -697,7 +743,7 @@ export function createRunner(scene, textures) {
     resetToCheckpoint,
     fullReset,
     spawnJumpRing,
-    update(dt, elapsed, input, camYaw, course, sound, onEvent, moveTarget = null) {
+    update(dt, elapsed, input, camYaw, course, sound, onEvent, moveTarget = null, terrainConfig = null) {
       // Update jump rings
       for (let i = jumpRings.length - 1; i >= 0; i--) {
         const r = jumpRings[i];
@@ -715,6 +761,62 @@ export function createRunner(scene, textures) {
       }
 
       if (!root.visible) return;
+
+      if (state.dashCooldown > 0) state.dashCooldown = Math.max(0, state.dashCooldown - dt);
+
+      // Find nearest Grapple Orb in Parkour mode
+      state.nearGrappleOrb = null;
+      if (course && course.root.visible && course.grappleOrbs) {
+        let bestD = 14.8;
+        for (const go of course.grappleOrbs) {
+          const d = state.position.distanceTo(go.pos);
+          if (d < bestD) {
+            bestD = d;
+            state.nearGrappleOrb = go;
+          }
+        }
+      }
+
+      // Trigger Aether Grapple Zip ("牵星引")
+      if ((state.queuedGrapple || input.interact) && state.nearGrappleOrb && !state.grappleTarget) {
+        state.queuedGrapple = false;
+        state.grappleTarget = state.nearGrappleOrb.pos;
+        state.grappleTimer = 0.28;
+        state.grounded = false;
+        state.standingPlat = null;
+        spawnJumpRing(state.position, '#ffe48a');
+        sound.playGrapple();
+      } else {
+        state.queuedGrapple = false;
+      }
+
+      // Execute active Grapple Zip
+      if (state.grappleTarget && state.grappleTimer > 0) {
+        state.grappleTimer = Math.max(0, state.grappleTimer - dt);
+        const pull = Math.min(1, dt * 15.0);
+        state.position.x += (state.grappleTarget.x - state.position.x) * pull;
+        state.position.y += (state.grappleTarget.y + 0.6 - state.position.y) * pull;
+        state.position.z += (state.grappleTarget.z - state.position.z) * pull;
+
+        const tp = tetherGeo.attributes.position.array;
+        tp[0] = state.position.x; tp[1] = state.position.y + 1.4; tp[2] = state.position.z;
+        tp[3] = state.grappleTarget.x; tp[4] = state.grappleTarget.y; tp[5] = state.grappleTarget.z;
+        tetherGeo.attributes.position.needsUpdate = true;
+        tetherLine.visible = true;
+
+        if (state.grappleTimer <= 0 || state.position.distanceTo(state.grappleTarget) < 1.2) {
+          state.velocity.set(-Math.sin(state.yaw) * 11, 10.5, -Math.cos(state.yaw) * 11);
+          state.jumpsLeft = 1;
+          state.dashCooldown = 0;
+          state.grappleTarget = null;
+          tetherLine.visible = false;
+          spawnJumpRing(state.position, '#8ef6ff');
+        }
+        root.position.copy(state.position);
+        return;
+      } else {
+        tetherLine.visible = false;
+      }
 
       // Ride moving platform
       if (state.standingPlat && state.grounded && state.standingPlat.solid) {
@@ -734,7 +836,7 @@ export function createRunner(scene, textures) {
       let wishX = fwdX * fInput + rightX * rInput;
       let wishZ = fwdZ * fInput + rightZ * rInput;
       let wishLen = Math.hypot(wishX, wishZ);
-      let manualMoving = wishLen > 0.001;
+      const manualMoving = wishLen > 0.001;
 
       if (manualMoving) {
         wishX /= wishLen;
@@ -747,17 +849,61 @@ export function createRunner(scene, textures) {
           wishX = dx / dist;
           wishZ = dz / dist;
           wishLen = 1;
+          // Auto-hop assist when click-to-move climbs stairs!
+          if (state.grounded && moveTarget.y > state.position.y + 0.55 && dist < 6.5) {
+            state.queuedJump = true;
+          }
         } else if (onEvent) {
           onEvent('arrived');
         }
       }
 
-      const moveSpeed = input.boost ? 14.5 : 10.6;
-      const accel = state.grounded ? 14.0 : 8.5;
-      state.velocity.x += (wishX * moveSpeed - state.velocity.x) * Math.min(1, dt * accel);
-      state.velocity.z += (wishZ * moveSpeed - state.velocity.z) * Math.min(1, dt * accel);
+      // Trigger Celestial Air-Dash ("流霞闪")
+      if (state.queuedDash) {
+        state.queuedDash = false;
+        if (state.dashCooldown <= 0) {
+          state.dashTimer = 0.21;
+          state.dashCooldown = 1.05;
+          if (wishLen > 0.05) {
+            state.dashDir.set(wishX, 0, wishZ).normalize();
+          } else {
+            state.dashDir.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw)).normalize();
+          }
+          state.yaw = Math.atan2(-state.dashDir.x, -state.dashDir.z);
+          spawnJumpRing(state.position, '#ffb5c8');
+          sound.playDash();
+          if (onEvent) onEvent('dash', state.position);
+        }
+      }
 
-      // Jump buffer & coyote time (also drains event-queued instant taps!)
+      // Check Wind Boost Strips on Parkour course
+      state.onBoostStrip = false;
+      if (course && course.root.visible && course.boostStrips && state.grounded) {
+        for (const bs of course.boostStrips) {
+          if (
+            Math.abs(state.position.x - bs.x) <= bs.w * 0.65 &&
+            Math.abs(state.position.z - bs.z) <= bs.d * 0.52 &&
+            Math.abs(state.position.y - bs.y) < 1.2
+          ) {
+            state.onBoostStrip = true;
+            break;
+          }
+        }
+      }
+
+      if (state.dashTimer > 0) {
+        state.dashTimer = Math.max(0, state.dashTimer - dt);
+        state.velocity.x = state.dashDir.x * 24.5;
+        state.velocity.z = state.dashDir.z * 24.5;
+        state.velocity.y = Math.max(0, state.velocity.y * 0.25);
+      } else {
+        const baseSpeed = state.onBoostStrip ? 19.5 : input.boost ? 14.5 : 10.6;
+        const accel = state.grounded ? 14.0 : 8.5;
+        state.velocity.x += (wishX * baseSpeed - state.velocity.x) * Math.min(1, dt * accel);
+        state.velocity.z += (wishZ * baseSpeed - state.velocity.z) * Math.min(1, dt * accel);
+      }
+
+      // Jump buffer & coyote time
       const jumpJustPressed = (input.climb && !state.lastJumpPressed) || state.queuedJump;
       state.queuedJump = false;
       state.lastJumpPressed = input.climb;
@@ -775,167 +921,234 @@ export function createRunner(scene, textures) {
           state.jumpBufferTimer = 0;
           state.jumpsLeft = 1;
           state.standingPlat = null;
+          state.dashTimer = 0;
           spawnJumpRing(state.position, '#ffeae0');
           sound.playJump(false);
         } else if (state.jumpsLeft > 0) {
           state.velocity.y = DOUBLE_JUMP_SPEED;
           state.jumpBufferTimer = 0;
           state.jumpsLeft -= 1;
+          state.dashTimer = 0;
           spawnJumpRing(state.position, '#bceeff');
           sound.playJump(true);
         }
       }
 
-      // Gravity
-      state.velocity.y -= GRAVITY * dt;
-      if (state.velocity.y < -42) state.velocity.y = -42;
+      // Gravity (suspended during dash burst!)
+      if (state.dashTimer <= 0) {
+        state.velocity.y -= GRAVITY * dt;
+        if (state.velocity.y < -42) state.velocity.y = -42;
+      }
 
       const prevY = state.position.y;
       state.position.addScaledVector(state.velocity, dt);
 
-      // Platform collision
+      // Platform & Island Terrain collision
       const wasGrounded = state.grounded;
       state.grounded = false;
       state.standingPlat = null;
       let shadowY = -999;
 
-      for (const p of course.platforms) {
-        if (!p.solid) continue;
-        const halfW = p.w * 0.5 + PLAYER_RADIUS;
-        const halfD = p.d * 0.5 + PLAYER_RADIUS;
-        const insideXZ = Math.abs(state.position.x - p.x) <= halfW && Math.abs(state.position.z - p.z) <= halfD;
-        if (!insideXZ) continue;
+      // A. Parkour Course Platforms (when course is visible)
+      if (course && course.root.visible) {
+        for (const p of course.platforms) {
+          if (!p.solid) continue;
+          const halfW = p.w * 0.5 + PLAYER_RADIUS;
+          const halfD = p.d * 0.5 + PLAYER_RADIUS;
+          const insideXZ = Math.abs(state.position.x - p.x) <= halfW && Math.abs(state.position.z - p.z) <= halfD;
+          if (!insideXZ) continue;
 
-        const topY = p.y + p.h * 0.5;
-        const botY = p.y - p.h * 0.5;
+          const topY = p.y + p.h * 0.5;
+          const botY = p.y - p.h * 0.5;
 
-        if (topY <= state.position.y + 0.3 && topY > shadowY) {
-          shadowY = topY;
-        }
+          if (topY <= state.position.y + 0.3 && topY > shadowY) {
+            shadowY = topY;
+          }
 
-        if (state.velocity.y <= 0 && prevY >= topY - 0.55 && state.position.y <= topY + 0.08) {
-          state.position.y = topY;
-          if (p.type === 'bounce') {
-            state.velocity.y = p.bouncePower;
-            state.grounded = false;
-            state.jumpsLeft = 1;
-            spawnJumpRing(state.position, '#7ff6ff');
-            sound.playBounce();
-            if (onEvent) onEvent('bounce', p);
-          } else {
-            if (!wasGrounded && state.velocity.y < -6) sound.playLand();
-            state.velocity.y = 0;
-            state.grounded = true;
-            state.jumpsLeft = 2;
-            state.standingPlat = p;
-            if (p.type === 'crumble' && p.crumbleState === 'solid') {
-              p.crumbleState = 'shaking';
-              p.crumbleTimer = 0;
+          if (state.velocity.y <= 0 && prevY >= topY - 0.55 && state.position.y <= topY + 0.08) {
+            state.position.y = topY;
+            if (p.type === 'bounce') {
+              state.velocity.y = p.bouncePower;
+              state.grounded = false;
+              state.jumpsLeft = 1;
+              state.dashCooldown = 0;
+              spawnJumpRing(state.position, '#7ff6ff');
+              sound.playBounce();
+              if (onEvent) onEvent('bounce', p);
+            } else {
+              if (!wasGrounded && state.velocity.y < -6) sound.playLand();
+              state.velocity.y = 0;
+              state.grounded = true;
+              state.jumpsLeft = 2;
+              state.dashCooldown = 0;
+              state.standingPlat = p;
+              if (p.type === 'crumble' && p.crumbleState === 'solid') {
+                p.crumbleState = 'shaking';
+                p.crumbleTimer = 0;
+              }
+            }
+          } else if (state.position.y > botY - 1.9 && state.position.y < topY - 0.3) {
+            const penX = halfW - Math.abs(state.position.x - p.x);
+            const penZ = halfD - Math.abs(state.position.z - p.z);
+            if (penX < penZ) {
+              state.position.x += (state.position.x > p.x ? 1 : -1) * penX;
+            } else {
+              state.position.z += (state.position.z > p.z ? 1 : -1) * penZ;
+            }
+            if (!manualMoving && moveTarget && wasGrounded) {
+              state.queuedJump = true;
             }
           }
-        } else if (state.position.y > botY - 1.9 && state.position.y < topY - 0.3) {
-          const penX = halfW - Math.abs(state.position.x - p.x);
-          const penZ = halfD - Math.abs(state.position.z - p.z);
-          if (penX < penZ) {
-            state.position.x += (state.position.x > p.x ? 1 : -1) * penX;
-          } else {
-            state.position.z += (state.position.z > p.z ? 1 : -1) * penZ;
+        }
+      }
+
+      // B. Sculpted Floating Islands & Rope Bridges (for Island Stroll Mode "浮岛漫步"!)
+      if (terrainConfig) {
+        const { islandColliders, sampleIslandTopHeight, bridgeSegs } = terrainConfig;
+        for (const isl of islandColliders) {
+          const lx = state.position.x - isl.x;
+          const lz = state.position.z - isl.z;
+          const dist = Math.hypot(lx, lz);
+          if (dist < isl.radius * 0.94) {
+            const groundY = isl.y + sampleIslandTopHeight(isl, lx, lz);
+            if (groundY <= state.position.y + 0.8 && groundY > shadowY) {
+              shadowY = groundY;
+            }
+            if (state.velocity.y <= 0 && prevY >= groundY - 1.2 && state.position.y <= groundY + 0.28) {
+              if (!wasGrounded && state.velocity.y < -7) sound.playLand();
+              state.position.y = groundY;
+              state.velocity.y = 0;
+              state.grounded = true;
+              state.jumpsLeft = 2;
+              state.dashCooldown = 0;
+              // Update safe island respawn anchor whenever grounded cleanly inside plateau
+              if (dist < isl.radius * 0.72) {
+                state.respawnPos.set(state.position.x, groundY + 0.6, state.position.z);
+              }
+            }
+          }
+        }
+        // Walkable Rope Bridges between islands & satellite islets!
+        if (bridgeSegs) {
+          for (const br of bridgeSegs) {
+            const abX = br.b.x - br.a.x;
+            const abZ = br.b.z - br.a.z;
+            const lenSq = abX * abX + abZ * abZ;
+            const t = Math.max(0, Math.min(1, ((state.position.x - br.a.x) * abX + (state.position.z - br.a.z) * abZ) / lenSq));
+            const cx = br.a.x + abX * t;
+            const cz = br.a.z + abZ * t;
+            if (Math.hypot(state.position.x - cx, state.position.z - cz) < 1.35) {
+              const bridgeY = br.a.y + (br.b.y - br.a.y) * t - Math.sin(t * Math.PI) * br.sag + 0.08;
+              if (bridgeY <= state.position.y + 0.6 && bridgeY > shadowY) shadowY = bridgeY;
+              if (state.velocity.y <= 0 && prevY >= bridgeY - 0.9 && state.position.y <= bridgeY + 0.22) {
+                state.position.y = bridgeY;
+                state.velocity.y = 0;
+                state.grounded = true;
+                state.jumpsLeft = 2;
+              }
+            }
           }
         }
       }
 
-      // Drop shadow disc
+      // Drop shadow disc + glowing mid-air cyan landing reticle
       if (shadowY > -500) {
         const heightAbove = Math.max(0, state.position.y - shadowY);
-        dropShadow.visible = heightAbove < 18;
+        dropShadow.visible = heightAbove < 22;
         dropShadow.position.set(state.position.x, shadowY + 0.06, state.position.z);
-        const s = Math.max(0.45, 1.0 - heightAbove * 0.04);
+        const s = Math.max(0.45, 1.0 - heightAbove * 0.035);
         dropShadow.scale.setScalar(s);
-        shadowMat.opacity = Math.max(0.1, 0.46 - heightAbove * 0.025);
+        shadowMat.opacity = Math.max(0.12, 0.46 - heightAbove * 0.02);
+
+        landingReticle.visible = heightAbove > 0.4 && heightAbove < 22;
+        if (landingReticle.visible) {
+          landingReticle.position.set(state.position.x, shadowY + 0.08, state.position.z);
+          landingReticle.scale.setScalar(0.85 + Math.sin(elapsed * 8) * 0.08);
+          reticleMat.opacity = Math.min(0.75, heightAbove * 0.14) * (1 - heightAbove / 24);
+        }
       } else {
         dropShadow.visible = false;
+        landingReticle.visible = false;
       }
 
-      // Knockback cooldown
       if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt);
 
-      // Rotating sweeper collision
-      if (state.invulnTimer <= 0) {
-        for (const s of course.sweepers) {
-          if (Math.abs(state.position.y + 0.9 - s.y) < 1.15) {
-            const dx = state.position.x - s.x;
-            const dz = state.position.z - s.z;
-            const cos = Math.cos(s.angle);
-            const sin = Math.sin(s.angle);
-            const localX = dx * cos - dz * sin;
-            const localZ = dx * sin + dz * cos;
-            if (Math.abs(localX) <= s.armLength + 0.3 && Math.abs(localZ) <= 0.72) {
-              const pushSign = localZ >= 0 ? 1 : -1;
-              state.velocity.x += sin * pushSign * 14;
-              state.velocity.z += cos * pushSign * 14;
-              state.velocity.y = 8.5;
+      // Parkour-specific hazards & triggers
+      if (course && course.root.visible) {
+        if (state.invulnTimer <= 0) {
+          for (const s of course.sweepers) {
+            if (Math.abs(state.position.y + 0.9 - s.y) < 1.15) {
+              const dx = state.position.x - s.x;
+              const dz = state.position.z - s.z;
+              const cos = Math.cos(s.angle);
+              const sin = Math.sin(s.angle);
+              const localX = dx * cos - dz * sin;
+              const localZ = dx * sin + dz * cos;
+              if (Math.abs(localX) <= s.armLength + 0.3 && Math.abs(localZ) <= 0.72) {
+                const pushSign = localZ >= 0 ? 1 : -1;
+                state.velocity.x += sin * pushSign * 14;
+                state.velocity.z += cos * pushSign * 14;
+                state.velocity.y = 8.5;
+                state.grounded = false;
+                state.invulnTimer = 0.65;
+                sound.playHit();
+                break;
+              }
+            }
+          }
+        }
+
+        if (state.invulnTimer <= 0) {
+          for (const pd of course.pendulums) {
+            const bx = pd.x + Math.sin(pd.angle) * pd.chainLen;
+            const by = pd.pivotY - Math.cos(pd.angle) * pd.chainLen;
+            const bz = pd.z;
+            if (
+              Math.abs(state.position.x - bx) < pd.blockW * 0.5 + PLAYER_RADIUS &&
+              Math.abs(state.position.y + 0.9 - by) < pd.blockH * 0.5 + 0.7 &&
+              Math.abs(state.position.z - bz) < pd.blockD * 0.5 + PLAYER_RADIUS
+            ) {
+              const dir = state.position.x >= bx ? 1 : -1;
+              state.velocity.x = dir * 13.5;
+              state.velocity.y = 7.5;
               state.grounded = false;
-              state.invulnTimer = 0.65;
+              state.invulnTimer = 0.7;
               sound.playHit();
               break;
             }
           }
         }
-      }
 
-      // Swinging pendulum collision
-      if (state.invulnTimer <= 0) {
-        for (const pd of course.pendulums) {
-          const bx = pd.x + Math.sin(pd.angle) * pd.chainLen;
-          const by = pd.pivotY - Math.cos(pd.angle) * pd.chainLen;
-          const bz = pd.z;
-          if (
-            Math.abs(state.position.x - bx) < pd.blockW * 0.5 + PLAYER_RADIUS &&
-            Math.abs(state.position.y + 0.9 - by) < pd.blockH * 0.5 + 0.7 &&
-            Math.abs(state.position.z - bz) < pd.blockD * 0.5 + PLAYER_RADIUS
-          ) {
-            const dir = state.position.x >= bx ? 1 : -1;
-            state.velocity.x = dir * 13.5;
-            state.velocity.y = 7.5;
-            state.grounded = false;
-            state.invulnTimer = 0.7;
-            sound.playHit();
-            break;
+        for (const cp of course.checkpoints) {
+          if (!cp.activated && state.position.distanceTo(cp.pos) < 4.6) {
+            cp.activated = true;
+            cp.orbMat.color.set('#fff1c2');
+            cp.orbMat.emissive.set('#ffaa33');
+            cp.orbMat.emissiveIntensity = 1.65;
+            state.respawnPos.copy(cp.pos).add(new THREE.Vector3(0, 0.8, 0));
+            state.checkpointIndex = Math.max(state.checkpointIndex, cp.index);
+            sound.playCheckpoint();
+            if (onEvent) onEvent('checkpoint', cp);
           }
         }
-      }
 
-      // Checkpoints trigger
-      for (const cp of course.checkpoints) {
-        if (!cp.activated && state.position.distanceTo(cp.pos) < 4.6) {
-          cp.activated = true;
-          cp.orbMat.color.set('#fff1c2');
-          cp.orbMat.emissive.set('#ffaa33');
-          cp.orbMat.emissiveIntensity = 1.65;
-          state.respawnPos.copy(cp.pos).add(new THREE.Vector3(0, 0.8, 0));
-          state.checkpointIndex = Math.max(state.checkpointIndex, cp.index);
-          sound.playCheckpoint();
-          if (onEvent) onEvent('checkpoint', cp);
+        for (const c of course.crystals) {
+          if (c.collected) continue;
+          if (state.position.distanceTo(c.group.position) < 2.2) {
+            c.collected = true;
+            c.group.visible = false;
+            state.dashCooldown = 0;
+            if (onEvent) onEvent('crystal', c);
+          }
+        }
+
+        if (state.position.distanceTo(course.goalPos) < 5.6) {
+          if (onEvent) onEvent('goal');
         }
       }
 
-      // Crystals
-      for (const c of course.crystals) {
-        if (c.collected) continue;
-        if (state.position.distanceTo(c.group.position) < 2.2) {
-          c.collected = true;
-          c.group.visible = false;
-          if (onEvent) onEvent('crystal', c);
-        }
-      }
-
-      // Goal trigger
-      if (state.position.distanceTo(course.goalPos) < 5.6) {
-        if (onEvent) onEvent('goal');
-      }
-
-      // Fall recovery
-      if (state.position.y < state.respawnPos.y - 28 || state.position.y < -15) {
+      // Fall recovery (works cleanly in both Parkour and Island Stroll!)
+      if (state.position.y < state.respawnPos.y - 28 || state.position.y < -35) {
         state.falls += 1;
         sound.playRespawn();
         resetToCheckpoint();

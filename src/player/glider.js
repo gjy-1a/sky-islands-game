@@ -6,7 +6,6 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
   const body = new THREE.Group();
   root.add(body);
 
-  // Clean varnished walnut wood material (no harsh plank seams wrapping around curved hull!)
   const hullWoodMat = new THREE.MeshStandardMaterial({
     color: '#9c5d36',
     roughness: 0.48,
@@ -35,7 +34,7 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
     side: THREE.DoubleSide,
   });
 
-  // Streamlined wooden fuselage (boat-like sky skiff hull)
+  // Streamlined wooden fuselage
   const hullGeo = new THREE.CapsuleGeometry(0.46, 2.35, 8, 16);
   hullGeo.rotateX(Math.PI / 2);
   hullGeo.scale(0.88, 0.76, 1.0);
@@ -43,7 +42,7 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
   hull.castShadow = true;
   body.add(hull);
 
-  // Brass nose cone & engine ring
+  // Brass nose cone
   const nose = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.7, 12), brassMat);
   nose.rotation.x = -Math.PI / 2;
   nose.position.z = -1.65;
@@ -61,15 +60,30 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
   propGroup.add(propCap);
   body.add(propGroup);
 
-  // Stylized pilot silhouette with brass goggles/helmet & warm flowing scarf
-  const pilotTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.65, 8), new THREE.MeshStandardMaterial({ color: '#334e68', roughness: 0.85 }));
+  // Pilot silhouette (hidden when parked无人停泊!)
+  const pilotGroup = new THREE.Group();
+  const pilotTorso = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.28, 0.65, 8),
+    new THREE.MeshStandardMaterial({ color: '#c4523f', roughness: 0.78 })
+  );
   pilotTorso.position.set(0, 0.42, 0.05);
-  body.add(pilotTorso);
-  const pilotHead = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), new THREE.MeshStandardMaterial({ color: '#5c3c24', roughness: 0.7 }));
+  pilotGroup.add(pilotTorso);
+  const pilotHead = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 10, 10),
+    new THREE.MeshStandardMaterial({ color: '#f0eadf', roughness: 0.45 })
+  );
   pilotHead.position.set(0, 0.88, 0.02);
-  body.add(pilotHead);
+  pilotGroup.add(pilotHead);
 
-  // Swept wide linen glider wings (left & right)
+  // Fluttering cloth scarf ribbon behind pilot
+  const scarfGeo = new THREE.PlaneGeometry(0.24, 1.65, 2, 10);
+  scarfGeo.rotateX(Math.PI / 2);
+  const scarf = new THREE.Mesh(scarfGeo, scarfMat);
+  scarf.position.set(0.08, 0.72, 0.9);
+  pilotGroup.add(scarf);
+  body.add(pilotGroup);
+
+  // Swept wide linen glider wings
   function createWing(side) {
     const wg = new THREE.Group();
     const shape = new THREE.Shape();
@@ -87,20 +101,18 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
     wing.receiveShadow = true;
     wg.add(wing);
 
-    // Leading edge wooden spar computed precisely along wing front curve
     const pStart = new THREE.Vector3(0, 0.015, -0.72);
     const pEnd = new THREE.Vector3(side * 3.65, 0.015, -0.12);
     const sparCurve = new THREE.LineCurve3(pStart, pEnd);
     const spar = new THREE.Mesh(new THREE.TubeGeometry(sparCurve, 4, 0.045, 6, false), woodMat);
     wg.add(spar);
 
-    // Subtle trailing edge brass rib tip cap
     const tip = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), brassMat);
     tip.position.set(side * 3.88, 0.015, 0.56);
     wg.add(tip);
 
     wg.position.y = 0.24;
-    wg.rotation.z = side * 0.05; // slight natural dihedral
+    wg.rotation.z = side * 0.05;
     return wg;
   }
   body.add(createWing(-1), createWing(1));
@@ -124,7 +136,7 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
   tailPlane.position.set(0, 0.25, 1.55);
   body.add(tailPlane);
 
-  // Warm rear navigation lantern (adds charm during sunset & twilight!)
+  // Warm rear navigation lantern
   const lantern = new THREE.Mesh(
     new THREE.SphereGeometry(0.14, 10, 10),
     new THREE.MeshBasicMaterial({ color: '#ffcf7a' })
@@ -135,75 +147,146 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
   lanternLight.position.set(0, 0.45, 2.3);
   body.add(lanternLight);
 
-  // Soft wing bounce light so glider silhouette stays warm and readable at twilight
   const deckFill = new THREE.PointLight('#ffdca8', 1.25, 11);
   deckFill.position.set(0, 1.4, -0.5);
   body.add(deckFill);
 
-  // Fluttering cloth scarf ribbon behind pilot
-  const scarfGeo = new THREE.PlaneGeometry(0.24, 1.65, 2, 10);
-  scarfGeo.rotateX(Math.PI / 2);
-  const scarf = new THREE.Mesh(scarfGeo, scarfMat);
-  scarf.position.set(0.08, 0.72, 0.9);
-  body.add(scarf);
-
-  // Twin wingtip contrail ribbons (world-space trails)
-  const TRAIL_LEN = 36;
-  function createTrail() {
-    const positions = new Float32Array(TRAIL_LEN * 3);
+  // ===== TAPERED 3D AERODYNAMIC RIBBON CONTRAILS =====
+  const TRAIL_LEN = 34;
+  function createRibbonTrail() {
+    const history = Array.from({ length: TRAIL_LEN }, () => new THREE.Vector3());
+    const vertCount = TRAIL_LEN * 2;
+    const positions = new Float32Array(vertCount * 3);
+    const alphas = new Float32Array(vertCount);
+    const indices = [];
+    for (let i = 0; i < TRAIL_LEN - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+    for (let i = 0; i < TRAIL_LEN; i++) {
+      const fade = Math.pow(1 - i / (TRAIL_LEN - 1), 1.45);
+      alphas[i * 2] = fade;
+      alphas[i * 2 + 1] = fade;
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.LineBasicMaterial({
-      color: '#ffffff',
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+    geo.setIndex(indices);
+
+    const mat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.42,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uColor: { value: new THREE.Color('#fffdf7') },
+        uOpacity: { value: 0.45 },
+      },
+      vertexShader: /* glsl */ `
+        attribute float aAlpha;
+        varying float vAlpha;
+        void main() {
+          vAlpha = aAlpha;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying float vAlpha;
+        void main() {
+          gl_FragColor = vec4(uColor, vAlpha * uOpacity);
+        }
+      `,
     });
-    const line = new THREE.Line(geo, mat);
-    line.frustumCulled = false;
-    scene.add(line);
-    return { line, geo, mat, positions, initialized: false };
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    return { mesh, geo, mat, positions, history, initialized: false };
   }
-  const trailL = createTrail();
-  const trailR = createTrail();
+
+  const trailL = createRibbonTrail();
+  const trailR = createRibbonTrail();
   const tipLWorld = new THREE.Vector3();
   const tipRWorld = new THREE.Vector3();
+  const wingAxisWorld = new THREE.Vector3();
 
-  function pushTrail(trail, worldPt) {
-    const p = trail.positions;
+  function pushRibbon(trail, worldPt, sideVec, baseHalfWidth) {
     if (!trail.initialized) {
-      for (let i = 0; i < TRAIL_LEN; i++) {
-        p[i * 3] = worldPt.x;
-        p[i * 3 + 1] = worldPt.y;
-        p[i * 3 + 2] = worldPt.z;
-      }
+      for (let i = 0; i < TRAIL_LEN; i++) trail.history[i].copy(worldPt);
       trail.initialized = true;
     } else {
       for (let i = TRAIL_LEN - 1; i > 0; i--) {
-        p[i * 3] = p[(i - 1) * 3];
-        p[i * 3 + 1] = p[(i - 1) * 3 + 1];
-        p[i * 3 + 2] = p[(i - 1) * 3 + 2];
+        trail.history[i].copy(trail.history[i - 1]);
       }
-      p[0] = worldPt.x;
-      p[1] = worldPt.y;
-      p[2] = worldPt.z;
+      trail.history[0].copy(worldPt);
+    }
+
+    const pos = trail.positions;
+    for (let i = 0; i < TRAIL_LEN; i++) {
+      const pt = trail.history[i];
+      const w = baseHalfWidth * (1 - (i / TRAIL_LEN) * 0.78);
+      const idx = i * 6;
+      pos[idx] = pt.x - sideVec.x * w;
+      pos[idx + 1] = pt.y - sideVec.y * w;
+      pos[idx + 2] = pt.z - sideVec.z * w;
+      pos[idx + 3] = pt.x + sideVec.x * w;
+      pos[idx + 4] = pt.y + sideVec.y * w;
+      pos[idx + 5] = pt.z + sideVec.z * w;
     }
     trail.geo.attributes.position.needsUpdate = true;
   }
 
-  // Flight physics state
+  // Barrel-roll shockwave rings
+  const rollWaves = [];
+  function spawnRollWave(pos, yaw) {
+    const geo = new THREE.RingGeometry(0.9, 1.45, 28);
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#a8f6ff',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.copy(pos);
+    m.rotation.y = yaw;
+    scene.add(m);
+    rollWaves.push({ mesh: m, geo, mat, life: 0, maxLife: 0.52 });
+  }
+
   const state = {
-    position: new THREE.Vector3(0, 22, 28),
-    velocity: new THREE.Vector3(0, 0, -18),
-    yaw: 0, // facing -Z initially toward Central Sanctuary
+    position: new THREE.Vector3(0, 26, 52),
+    velocity: new THREE.Vector3(0, 0, -20),
+    yaw: 0,
     pitch: 0,
     roll: 0,
-    speed: 22,
+    speed: 24,
     energy: 100,
     maxEnergy: 100,
-    boostTimer: 0,
     inThermal: false,
     ringSurgeTimer: 0,
+    barrelRollTimer: 0,
+    barrelRollCooldown: 0,
+    barrelRollDir: 1,
+    magnetTimer: 0,
+    parked: false,
   };
+
+  function setVisible(v) {
+    root.visible = v;
+    trailL.mesh.visible = v && !state.parked;
+    trailR.mesh.visible = v && !state.parked;
+    if (!v) {
+      trailL.initialized = false;
+      trailR.initialized = false;
+    }
+  }
 
   function reset() {
     state.position.set(0, 26, 52);
@@ -213,13 +296,69 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
     state.roll = 0;
     state.speed = 24;
     state.energy = 100;
-    state.boostTimer = 0;
     state.inThermal = false;
     state.ringSurgeTimer = 0;
+    state.barrelRollTimer = 0;
+    state.barrelRollCooldown = 0;
+    state.magnetTimer = 0;
+    state.parked = false;
+    pilotGroup.visible = true;
     trailL.initialized = false;
     trailR.initialized = false;
+    if (root.visible) {
+      trailL.mesh.visible = true;
+      trailR.mesh.visible = true;
+    }
     root.position.copy(state.position);
     body.rotation.set(0, 0, 0);
+  }
+
+  function parkOnIsland(isl) {
+    const lx = clamp(state.position.x - isl.x, -isl.radius * 0.55, isl.radius * 0.55);
+    const lz = clamp(state.position.z - isl.z, -isl.radius * 0.55, isl.radius * 0.55);
+    const py = isl.y + sampleIslandTopHeight(isl, lx, lz) + 0.72;
+    state.position.set(isl.x + lx, py, isl.z + lz);
+    state.velocity.set(0, 0, 0);
+    state.pitch = 0.05;
+    state.roll = -0.06;
+    state.parked = true;
+    pilotGroup.visible = false;
+    root.visible = true;
+    root.position.copy(state.position);
+    body.rotation.order = 'YXZ';
+    body.rotation.set(state.pitch, state.yaw, state.roll);
+    trailL.mesh.visible = false;
+    trailR.mesh.visible = false;
+    trailL.initialized = false;
+    trailR.initialized = false;
+  }
+
+  function launchFromParked() {
+    state.parked = false;
+    pilotGroup.visible = true;
+    state.position.y += 4.5;
+    state.speed = 24;
+    state.velocity.set(-Math.sin(state.yaw) * 22, 6, -Math.cos(state.yaw) * 22);
+    trailL.initialized = false;
+    trailR.initialized = false;
+    trailL.mesh.visible = true;
+    trailR.mesh.visible = true;
+  }
+
+  function getLandableIsland(mainIslands) {
+    for (const isl of mainIslands) {
+      const lx = state.position.x - isl.x;
+      const lz = state.position.z - isl.z;
+      const dist = Math.hypot(lx, lz);
+      if (dist < isl.radius * 0.88) {
+        const groundY = isl.y + sampleIslandTopHeight(isl, lx, lz);
+        const altAbove = state.position.y - groundY;
+        if (altAbove >= -1.0 && altAbove <= 14.5) {
+          return isl;
+        }
+      }
+    }
+    return null;
   }
 
   reset();
@@ -232,7 +371,11 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
     body,
     propGroup,
     state,
+    setVisible,
     reset,
+    parkOnIsland,
+    launchFromParked,
+    getLandableIsland,
     animateIdle(dt, elapsed) {
       propGroup.rotation.z += dt * 22;
       const sp = scarfGeo.attributes.position;
@@ -246,10 +389,43 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
     triggerRingSurge() {
       state.ringSurgeTimer = 1.65;
       state.energy = Math.min(state.maxEnergy, state.energy + 35);
-      state.speed = Math.max(state.speed, 46);
+      state.speed = Math.max(state.speed, 48);
+    },
+    triggerBarrelRoll(dir = 1) {
+      if (state.barrelRollCooldown > 0 || state.parked) return false;
+      state.barrelRollTimer = 0.54;
+      state.barrelRollCooldown = 1.35;
+      state.barrelRollDir = dir >= 0 ? 1 : -1;
+      state.magnetTimer = 1.45;
+      state.speed = Math.max(state.speed + 14, 46);
+      spawnRollWave(state.position, state.yaw);
+      return true;
     },
     update(dt, elapsed, input, islandColliders, thermals) {
-      // Steering (A/D turn smoothly with realistic banking roll)
+      // Update shockwave rings
+      for (let i = rollWaves.length - 1; i >= 0; i--) {
+        const w = rollWaves[i];
+        w.life += dt;
+        const t = w.life / w.maxLife;
+        if (t >= 1) {
+          scene.remove(w.mesh);
+          w.geo.dispose();
+          w.mat.dispose();
+          rollWaves.splice(i, 1);
+          continue;
+        }
+        w.mesh.scale.setScalar(1 + t * 4.2);
+        w.mat.opacity = 0.85 * (1 - t);
+      }
+
+      if (state.parked) {
+        propGroup.rotation.z += dt * 1.8;
+        return { isBoosting: false };
+      }
+
+      if (state.barrelRollCooldown > 0) state.barrelRollCooldown = Math.max(0, state.barrelRollCooldown - dt);
+      if (state.magnetTimer > 0) state.magnetTimer = Math.max(0, state.magnetTimer - dt);
+
       const turnInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
       const yawRate = 1.85;
       state.yaw += turnInput * yawRate * dt;
@@ -257,14 +433,22 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
       const targetRoll = turnInput * 0.56;
       state.roll += (targetRoll - state.roll) * Math.min(1, dt * 6.5);
 
-      // Throttle / airspeed control
+      let extraRoll = 0;
+      if (state.barrelRollTimer > 0) {
+        state.barrelRollTimer = Math.max(0, state.barrelRollTimer - dt);
+        const prog = 1 - state.barrelRollTimer / 0.54;
+        // Smooth ease-in-out 360° roll
+        const eased = prog < 0.5 ? 2 * prog * prog : 1 - Math.pow(-2 * prog + 2, 2) / 2;
+        extraRoll = eased * Math.PI * 2 * state.barrelRollDir;
+      }
+
       const throttle = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
       let isBoosting = false;
       if (input.boost && state.energy > 4) {
         isBoosting = true;
-        state.energy = Math.max(0, state.energy - 28 * dt);
+        state.energy = Math.max(0, state.energy - 26 * dt);
       } else {
-        state.energy = Math.min(state.maxEnergy, state.energy + (state.inThermal ? 36 : 16) * dt);
+        state.energy = Math.min(state.maxEnergy, state.energy + (state.inThermal ? 38 : 18) * dt);
       }
 
       if (state.ringSurgeTimer > 0) {
@@ -272,13 +456,12 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
       }
 
       let targetSpeed = 24 + throttle * 11;
-      if (isBoosting) targetSpeed = 42;
-      if (state.ringSurgeTimer > 0) targetSpeed = Math.max(targetSpeed, 50);
-      targetSpeed = clamp(targetSpeed, 11, 56);
-      state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 3.4);
+      if (isBoosting) targetSpeed = 43;
+      if (state.ringSurgeTimer > 0 || state.barrelRollTimer > 0) targetSpeed = Math.max(targetSpeed, 50);
+      targetSpeed = clamp(targetSpeed, 11, 58);
+      state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 3.5);
 
-      // Responsive manual altitude control (Space/F climb & Q/Ctrl descend are unlimited — no wind energy wall!)
-      let verticalTarget = 0; // steady level cruise by default
+      let verticalTarget = 0;
       if (input.climb && !input.descend) {
         verticalTarget = isBoosting ? 28 : 19;
       } else if (input.descend && !input.climb) {
@@ -289,7 +472,6 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
         verticalTarget = -4.0;
       }
 
-      // Check thermal updraft columns
       state.inThermal = false;
       for (const th of thermals) {
         const dx = state.position.x - th.x;
@@ -302,7 +484,6 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
         }
       }
 
-      // Integrate velocity
       forwardVec.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
       const desiredVx = forwardVec.x * state.speed;
       const desiredVz = forwardVec.z * state.speed;
@@ -312,11 +493,10 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
 
       state.position.addScaledVector(state.velocity, dt);
 
-      // Pitch reacts organically to climb/dive velocity
       const targetPitch = clamp(state.velocity.y * 0.022, -0.42, 0.48);
       state.pitch += (targetPitch - state.pitch) * Math.min(1, dt * 6.0);
 
-      // Island terrain & cliff collision handling (soft deflection + never clip inside)
+      // Terrain & cliff collision
       for (const isl of islandColliders) {
         const lx = state.position.x - isl.x;
         const lz = state.position.z - isl.z;
@@ -325,11 +505,9 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
           const topY = isl.y + sampleIslandTopHeight(isl, lx, lz) + 1.85;
           const bottomY = isl.y - isl.depth * 0.85;
           if (state.position.y < topY && state.position.y > topY - 12) {
-            // Skim smoothly above the grass plateau
             state.position.y = topY;
             if (state.velocity.y < 0) state.velocity.y = Math.abs(state.velocity.y) * 0.25 + 2;
           } else if (state.position.y <= topY - 12 && state.position.y > bottomY) {
-            // Gentle radial push off solid cliff underside
             const push = (isl.radius * 0.98 - dist) / Math.max(0.01, dist);
             state.position.x += lx * push;
             state.position.z += lz * push;
@@ -337,18 +515,15 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
         }
       }
 
-      // Cloud sea soft cushion floor (auto buoyant lift out of cloud mist!)
       if (state.position.y < -52) {
         state.position.y = -52;
         state.velocity.y = Math.max(state.velocity.y, 26);
         state.energy = Math.min(state.maxEnergy, state.energy + 18 * dt);
       }
-      // High ceiling cushion
       if (state.position.y > 165) {
         state.position.y = 165;
         state.velocity.y = Math.min(state.velocity.y, -2);
       }
-      // Soft outer archipelago boundary gently curves player back
       const horizDist = Math.hypot(state.position.x, state.position.z);
       if (horizDist > 290) {
         const pull = (horizDist - 290) * 0.14 * dt;
@@ -356,17 +531,14 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
         state.position.z -= (state.position.z / horizDist) * pull * 8;
       }
 
-      // Apply transform & visual secondary motion
       root.position.copy(state.position);
       body.rotation.order = 'YXZ';
       body.rotation.y = state.yaw;
       body.rotation.x = state.pitch;
-      body.rotation.z = state.roll;
+      body.rotation.z = state.roll + extraRoll;
 
-      // Spin nose propeller faster when accelerating/boosting
       propGroup.rotation.z += dt * (14 + state.speed * 0.65);
 
-      // Animate fluttering fabric scarf
       const sp = scarfGeo.attributes.position;
       for (let i = 0; i < sp.count; i++) {
         const z = sp.getZ(i) + 0.8;
@@ -375,22 +547,26 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
       }
       sp.needsUpdate = true;
 
-      // Update wingtip contrails
+      // Update 3D aerodynamic wingtip ribbon contrails
       root.updateMatrixWorld();
       tipLWorld.set(-3.88, 0.28, 0.56).applyMatrix4(body.matrixWorld);
       tipRWorld.set(3.88, 0.28, 0.56).applyMatrix4(body.matrixWorld);
-      pushTrail(trailL, tipLWorld);
-      pushTrail(trailR, tipRWorld);
+      wingAxisWorld.subVectors(tipRWorld, tipLWorld).normalize();
+      const ribbonWidth = isBoosting || state.ringSurgeTimer > 0 || state.barrelRollTimer > 0 ? 0.24 : 0.14;
+      pushRibbon(trailL, tipLWorld, wingAxisWorld, ribbonWidth);
+      pushRibbon(trailR, tipRWorld, wingAxisWorld, ribbonWidth);
 
-      const trailAlpha = clamp((state.speed - 14) / 30, 0.16, 0.72) + (isBoosting || state.ringSurgeTimer > 0 ? 0.24 : 0);
-      trailL.mat.opacity = trailAlpha;
-      trailR.mat.opacity = trailAlpha;
-      if (state.ringSurgeTimer > 0) {
-        trailL.mat.color.set('#a8f4ff');
-        trailR.mat.color.set('#a8f4ff');
+      const trailAlpha =
+        clamp((state.speed - 14) / 30, 0.22, 0.68) +
+        (isBoosting || state.ringSurgeTimer > 0 || state.barrelRollTimer > 0 ? 0.25 : 0);
+      trailL.mat.uniforms.uOpacity.value = trailAlpha;
+      trailR.mat.uniforms.uOpacity.value = trailAlpha;
+      if (state.ringSurgeTimer > 0 || state.barrelRollTimer > 0) {
+        trailL.mat.uniforms.uColor.value.set('#96f3ff');
+        trailR.mat.uniforms.uColor.value.set('#96f3ff');
       } else {
-        trailL.mat.color.set('#fffdf7');
-        trailR.mat.color.set('#fffdf7');
+        trailL.mat.uniforms.uColor.value.set('#fffdf7');
+        trailR.mat.uniforms.uColor.value.set('#fffdf7');
       }
 
       return { isBoosting };

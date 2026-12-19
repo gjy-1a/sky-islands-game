@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { createSeededRandom } from '../math/noise.js';
-import { CRYSTAL_DEFS, THERMAL_DEFS, WIND_RING_DEFS } from './layout.js';
+import { CRYSTAL_DEFS, THERMAL_DEFS, WIND_RING_DEFS, ISLAND_DEFS } from './layout.js';
 
-export function createInteractives(scene, textures) {
+export function createInteractives(scene, textures, sampleIslandTopHeight) {
   const rand = createSeededRandom(555);
   const group = new THREE.Group();
 
@@ -41,14 +41,98 @@ export function createInteractives(scene, textures) {
     return {
       group: cg,
       mesh,
+      baseX: x,
       baseY: y,
+      baseZ: z,
       phase: i * 0.65,
       collected: false,
       pos: new THREE.Vector3(x, y, z),
     };
   });
 
-  // 2. Thermal Updraft Columns (visible rising white helical wind ribbons)
+  // 2. Hidden Moon-Lotus Spirit Flowers ("月华灵莲" — 2 per main island for Island Stroll mode!)
+  const lotusPetalMat = new THREE.MeshStandardMaterial({
+    color: '#ffb7c8',
+    emissive: '#d4557a',
+    emissiveIntensity: 0.72,
+    roughness: 0.25,
+    side: THREE.DoubleSide,
+  });
+  const lotusCoreMat = new THREE.MeshStandardMaterial({
+    color: '#fff1a8',
+    emissive: '#ffaa33',
+    emissiveIntensity: 1.3,
+    roughness: 0.2,
+  });
+  const lotusLeafMat = new THREE.MeshStandardMaterial({
+    color: '#347d56',
+    roughness: 0.75,
+  });
+
+  const lotuses = [];
+  if (sampleIslandTopHeight) {
+    ISLAND_DEFS.forEach((isl, islIdx) => {
+      const angles = [0.6 + islIdx * 0.7, 3.7 + islIdx * 0.7];
+      angles.forEach((ang, k) => {
+        const dist = isl.radius * (k === 0 ? 0.42 : 0.64);
+        const lx = Math.cos(ang) * dist;
+        const lz = Math.sin(ang) * dist;
+        const ly = sampleIslandTopHeight(isl, lx, lz);
+        const wx = isl.x + lx;
+        const wy = isl.y + ly + 0.35;
+        const wz = isl.z + lz;
+
+        const lg = new THREE.Group();
+        lg.position.set(wx, wy, wz);
+
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.55, 0.08, 12), lotusLeafMat);
+        lg.add(pad);
+
+        const flower = new THREE.Group();
+        flower.position.y = 0.25;
+        for (let p = 0; p < 6; p++) {
+          const petal = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.58, 5), lotusPetalMat);
+          const pa = (p / 6) * Math.PI * 2;
+          petal.position.set(Math.cos(pa) * 0.22, 0.16, Math.sin(pa) * 0.22);
+          petal.rotation.z = -Math.cos(pa) * 0.58;
+          petal.rotation.x = Math.sin(pa) * 0.58;
+          flower.add(petal);
+        }
+        const core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), lotusCoreMat);
+        core.position.y = 0.18;
+        flower.add(core);
+        lg.add(flower);
+
+        const halo = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: textures.glowSprite,
+            color: '#ffc8dc',
+            transparent: true,
+            opacity: 0.36,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        halo.scale.set(2.5, 2.5, 1);
+        halo.position.y = 0.55;
+        lg.add(halo);
+
+        group.add(lg);
+        lotuses.push({
+          islandId: isl.id,
+          islandName: isl.name,
+          group: lg,
+          flower,
+          baseY: wy,
+          phase: islIdx * 1.1 + k * 2.0,
+          collected: false,
+          pos: new THREE.Vector3(wx, wy + 0.4, wz),
+        });
+      });
+    });
+  }
+
+  // 3. Thermal Updraft Columns
   const thermals = THERMAL_DEFS.map((def) => {
     const tg = new THREE.Group();
     tg.position.set(def.x, def.y, def.z);
@@ -80,7 +164,6 @@ export function createInteractives(scene, textures) {
       ribbons.push(tube);
     }
 
-    // Floating upward wind dust particles inside the thermal
     const pCount = 28;
     const pPos = new Float32Array(pCount * 3);
     for (let i = 0; i < pCount; i++) {
@@ -108,7 +191,7 @@ export function createInteractives(scene, textures) {
     return { ...def, group: tg, ribbons, points, pPos, pGeo };
   });
 
-  // 3. Brass-and-Wind Speed Rings
+  // 4. Brass-and-Wind Speed Rings (also serves the 8-Ring Aerial Time Trial!)
   const ringBrassMat = new THREE.MeshStandardMaterial({
     color: '#d4a652',
     emissive: '#593d12',
@@ -124,7 +207,7 @@ export function createInteractives(scene, textures) {
     blending: THREE.AdditiveBlending,
   });
 
-  const windRings = WIND_RING_DEFS.map((def) => {
+  const windRings = WIND_RING_DEFS.map((def, idx) => {
     const rg = new THREE.Group();
     rg.position.set(def.x, def.y, def.z);
     rg.rotation.set(def.rotX, def.rotY, 0);
@@ -135,17 +218,30 @@ export function createInteractives(scene, textures) {
     const inner = new THREE.Mesh(new THREE.TorusGeometry(def.radius - 0.85, 0.22, 8, 36), ringGlowMat.clone());
     rg.add(inner);
 
+    // Trial target diamond crown above ring (visible only when it's the active Time-Trial gate!)
+    const marker = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.7, 0),
+      new THREE.MeshBasicMaterial({ color: '#ffdf6b' })
+    );
+    marker.position.y = def.radius + 3.2;
+    marker.visible = false;
+    rg.add(marker);
+
     group.add(rg);
     return {
       ...def,
+      index: idx,
       group: rg,
       inner,
+      marker,
       pos: new THREE.Vector3(def.x, def.y, def.z),
       cooldown: 0,
     };
   });
 
-  // 4. Soaring Bird Flocks (atmospheric living sky!)
+  let activeTrialRingIndex = -1;
+
+  // 5. Soaring Bird Flocks
   const birdMat = new THREE.MeshStandardMaterial({ color: '#f3efe6', roughness: 0.8, side: THREE.DoubleSide });
   const birds = [];
   const wingGeoL = new THREE.BufferGeometry();
@@ -182,7 +278,7 @@ export function createInteractives(scene, textures) {
     });
   }
 
-  // 5. Sunlit floating pollen / golden air motes
+  // 6. Sunlit floating pollen / golden air motes
   const moteCount = 320;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
@@ -206,7 +302,7 @@ export function createInteractives(scene, textures) {
   );
   group.add(motes);
 
-  // 6. Reusable particle bursts (crystal collect & beacon ignition)
+  // 7. Reusable particle bursts
   const bursts = [];
   function spawnBurst(origin, colorHex = '#88f4ff', count = 24, speed = 18) {
     const pos = new Float32Array(count * 3);
@@ -240,17 +336,34 @@ export function createInteractives(scene, textures) {
 
   return {
     crystals,
+    lotuses,
     thermals,
     windRings,
     totalCrystals: crystals.length,
+    totalLotuses: lotuses.length,
     spawnBurst,
+    setActiveTrialRing(idx) {
+      activeTrialRingIndex = idx;
+      windRings.forEach((r, i) => {
+        r.marker.visible = i === idx;
+      });
+    },
     reset() {
       for (const c of crystals) {
         c.collected = false;
         c.group.visible = true;
+        c.group.position.set(c.baseX, c.baseY, c.baseZ);
       }
       for (const r of windRings) {
         r.cooldown = 0;
+        r.marker.visible = false;
+      }
+      activeTrialRingIndex = -1;
+    },
+    resetLotuses() {
+      for (const l of lotuses) {
+        l.collected = false;
+        l.group.visible = true;
       }
     },
     update(dt, elapsed) {
@@ -258,6 +371,12 @@ export function createInteractives(scene, textures) {
         if (c.collected) continue;
         c.group.position.y = c.baseY + Math.sin(elapsed * 2.1 + c.phase) * 0.75;
         c.mesh.rotation.y += dt * 1.45;
+      }
+
+      for (const l of lotuses) {
+        if (l.collected) continue;
+        l.flower.rotation.y += dt * 0.9;
+        l.flower.position.y = 0.24 + Math.sin(elapsed * 2.2 + l.phase) * 0.08;
       }
 
       for (const t of thermals) {
@@ -271,9 +390,15 @@ export function createInteractives(scene, textures) {
         t.pGeo.attributes.position.needsUpdate = true;
       }
 
-      for (const r of windRings) {
+      for (let i = 0; i < windRings.length; i++) {
+        const r = windRings[i];
         r.inner.rotation.z += dt * 1.2;
-        if (r.cooldown > 0) {
+        if (i === activeTrialRingIndex) {
+          r.inner.material.opacity = 0.92;
+          r.inner.material.color.set('#ffdf5e');
+          r.marker.rotation.y += dt * 3.0;
+          r.marker.position.y = r.radius + 3.2 + Math.sin(elapsed * 4.5) * 0.65;
+        } else if (r.cooldown > 0) {
           r.cooldown = Math.max(0, r.cooldown - dt);
           r.inner.material.opacity = 0.85;
           r.inner.material.color.set('#ffe499');
@@ -297,10 +422,8 @@ export function createInteractives(scene, textures) {
         b.wr.rotation.z = -flap;
       }
 
-      // Gently drift pollen motes
       motes.rotation.y += dt * 0.012;
 
-      // Update particle bursts
       for (let i = bursts.length - 1; i >= 0; i--) {
         const b = bursts[i];
         b.life += dt;

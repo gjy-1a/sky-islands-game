@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 
 // Handcrafted Sky Parkour Course: "天穹试炼" (Sky Trials)
-// Floats gracefully above the sunlit floating islands archipelago so every jump has a cinematic backdrop.
+// Expanded with Stage Titles, Wind Boost Strips ("疾风流带"), and Aether Grapple Orbs ("牵星灵珠")!
+
+export const STAGE_NAMES = [
+  '一 · 云阶初登',
+  '二 · 浮舟断石',
+  '三 · 风垫跃迁',
+  '四 · 天钟悬桥',
+  '五 · 星穹之巅',
+];
 
 export function createParkourCourse(scene, textures) {
   const root = new THREE.Group();
@@ -52,15 +60,17 @@ export function createParkourCourse(scene, textures) {
     emissiveIntensity: 0.25,
   });
 
-  const platforms = []; // Axis-aligned boxes with optional motion/crumble/bounce
-  const sweepers = []; // Rotating horizontal sweeping bars
-  const pendulums = []; // Swinging suspended stone blocks
-  const checkpoints = []; // Checkpoint archway triggers
-  const crystals = []; // Collectible wind crystals along jump arcs
+  const platforms = [];
+  const sweepers = [];
+  const pendulums = [];
+  const checkpoints = [];
+  const crystals = [];
+  const boostStrips = [];
+  const grappleOrbs = [];
 
   function addPlatform({
     x, y, z, w, h = 1.4, d,
-    type = 'stone', // 'stone' | 'stair' | 'moving' | 'crumble' | 'bounce' | 'checkpoint' | 'goal'
+    type = 'stone',
     moveAxis = null, moveAmp = 0, moveSpeed = 1.0, movePhase = 0,
     bouncePower = 24,
     checkpointIndex = -1,
@@ -79,7 +89,6 @@ export function createParkourCourse(scene, textures) {
     topBlock.receiveShadow = true;
     g.add(topBlock);
 
-    // Architectural brass trim strip around stone & checkpoint platforms
     if (type !== 'moving') {
       const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.22, d + 0.16), type === 'crumble' ? hazardStoneMat : brassMat);
       trim.position.y = h * 0.5 - 0.18;
@@ -90,7 +99,6 @@ export function createParkourCourse(scene, textures) {
       g.add(rim);
     }
 
-    // Natural floating rock underside cone on major platforms & stairs
     if (hasUnderside) {
       const coneR = Math.min(w, d) * 0.45;
       const coneH = Math.min(8.5, Math.max(2.6, Math.min(w, d) * 0.72));
@@ -102,7 +110,6 @@ export function createParkourCourse(scene, textures) {
       under.position.y = -h * 0.5 - coneH * 0.5 + 0.15;
       g.add(under);
 
-      // Natural clustered low shrubs on wide terraces
       if (w >= 6 && d >= 6) {
         const makeShrub = (ox, oz, s) => {
           const sg = new THREE.Group();
@@ -120,7 +127,6 @@ export function createParkourCourse(scene, textures) {
       }
     }
 
-    // Special glowing spring pad ring
     let padRing = null;
     if (type === 'bounce') {
       padRing = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(w, d) * 0.38, Math.min(w, d) * 0.42, 0.26, 20), bouncePadMat);
@@ -141,7 +147,7 @@ export function createParkourCourse(scene, textures) {
       g.add(glow);
     }
 
-    // Open twin-pillar shrine gate (NO low crossbar to block the trailing camera sightline!)
+    // Open twin-pillar shrine gate
     if (type === 'checkpoint') {
       const pillarH = 4.6;
       const pL = new THREE.Mesh(new THREE.BoxGeometry(0.68, pillarH, 0.68), stoneMat);
@@ -163,7 +169,6 @@ export function createParkourCourse(scene, textures) {
         emissiveIntensity: 0.6,
         roughness: 0.2,
       });
-      // Elevated glowing floating spirit beacon crystal perched atop the left pillar, clear of camera path
       const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), orbMat);
       orb.position.set(-w * 0.44, h * 0.5 + pillarH + 1.05, 0);
       g.add(orb);
@@ -173,6 +178,7 @@ export function createParkourCourse(scene, textures) {
 
       checkpoints.push({
         index: checkpointIndex,
+        stageName: STAGE_NAMES[checkpointIndex] || `阶段 ${checkpointIndex + 1}`,
         pos: new THREE.Vector3(x, y + h * 0.5 + 0.05, z),
         orb,
         orbMat,
@@ -185,7 +191,6 @@ export function createParkourCourse(scene, textures) {
       }
     }
 
-    // Grand Goal Summit Archway ("天穹祭坛")
     if (type === 'goal') {
       const archR = 4.6;
       const colL = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 8.2, 10), stoneMat);
@@ -242,13 +247,92 @@ export function createParkourCourse(scene, textures) {
       moveAxis, moveAmp, moveSpeed, movePhase,
       bouncePower,
       padRing,
-      // Check land threshold cleanly using pre-collision check in runner
-      crumbleState: 'solid', // 'solid' | 'shaking' | 'fallen'
+      crumbleState: 'solid',
       crumbleTimer: 0,
       solid: true,
     };
     platforms.push(plat);
     return plat;
+  }
+
+  function addBoostStrip({ x, y, z, w = 2.4, d = 10.0 }) {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          float cx = abs(vUv.x - 0.5) * 2.0;
+          // Scrolling forward chevrons toward -Z (vUv.y increasing)
+          float chev = fract(vUv.y * 5.0 - cx * 0.65 - uTime * 2.4);
+          float bar = smoothstep(0.45, 0.72, chev) * smoothstep(0.95, 0.75, chev);
+          float edge = smoothstep(1.0, 0.7, cx);
+          vec3 col = mix(vec3(0.18, 0.85, 1.0), vec3(0.75, 0.98, 1.0), bar);
+          gl_FragColor = vec4(col, (0.22 + bar * 0.62) * edge);
+        }
+      `,
+    });
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.set(x, y + 0.04, z);
+    root.add(plane);
+    boostStrips.push({ x, y, z, w, d, mat });
+  }
+
+  function addGrappleOrb({ x, y, z }) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.62, 1),
+      new THREE.MeshStandardMaterial({
+        color: '#ffe999',
+        emissive: '#f5a623',
+        emissiveIntensity: 1.5,
+        roughness: 0.15,
+      })
+    );
+    g.add(core);
+
+    const ring1 = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.06, 8, 28),
+      brassMat
+    );
+    g.add(ring1);
+
+    const ring2 = new THREE.Mesh(
+      new THREE.TorusGeometry(1.42, 0.045, 8, 28),
+      new THREE.MeshBasicMaterial({ color: '#7ef6ff', transparent: true, opacity: 0.72 })
+    );
+    ring2.rotation.x = Math.PI / 3;
+    g.add(ring2);
+
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: textures.glowSprite,
+        color: '#ffe082',
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    halo.scale.set(5.2, 5.2, 1);
+    g.add(halo);
+
+    root.add(g);
+    grappleOrbs.push({ group: g, core, ring1, ring2, pos: new THREE.Vector3(x, y, z) });
   }
 
   function addSweeper({ x, y, z, armLength = 5.4, speed = 1.65, phase = 0 }) {
@@ -330,11 +414,9 @@ export function createParkourCourse(scene, textures) {
   }
 
   // ===== HANDCRAFTED 5-STAGE SKY PARKOUR LAYOUT =====
-  // Floating above the archipelago starting at (0, 42, 48) progressing generally toward -Z & climbing skyward
 
   // Stage 1: Floating Sky Stairs ("云阶初登")
   addPlatform({ x: 0, y: 42, z: 48, w: 10, d: 10, type: 'checkpoint', checkpointIndex: 0, hasUnderside: true });
-  // Rising curved stone staircase
   const stairs1 = [
     [0, 43.2, 40.5, 4.6, 3.6],
     [0, 44.6, 35.0, 4.4, 3.6],
@@ -348,12 +430,11 @@ export function createParkourCourse(scene, textures) {
     if (i === 1 || i === 3 || i === 5) addCrystal(sx, sy + 2.4, sz, i);
   });
 
-  // Wide landing + Spinning Sweeper Beam!
   addPlatform({ x: 0, y: 51.4, z: 4.5, w: 9.5, d: 9.5, type: 'stone', hasUnderside: true });
   addSweeper({ x: 0, y: 52.8, z: 4.5, armLength: 4.6, speed: 1.55, phase: 0 });
   addCrystal(0, 54.4, 4.5, 6);
 
-  // Stage 2: Moving Shuttles & Crumbling Flags ("浮舟断石")
+  // Stage 2: Moving Shuttles, Crumbling Flags & Optional Grapple Shortcut ("浮舟断石")
   addPlatform({ x: 0, y: 52.0, z: -6.0, w: 8.5, d: 8.0, type: 'checkpoint', checkpointIndex: 1, hasUnderside: true });
   addPlatform({ x: 0, y: 52.6, z: -15.0, w: 4.6, d: 4.2, type: 'moving', moveAxis: 'x', moveAmp: 5.2, moveSpeed: 1.15, movePhase: 0 });
   addCrystal(0, 55.2, -15.0, 7);
@@ -361,6 +442,8 @@ export function createParkourCourse(scene, textures) {
   addPlatform({ x: 0, y: 54.8, z: -32.8, w: 4.4, d: 4.0, type: 'crumble' });
   addCrystal(0, 57.2, -32.8, 8);
   addPlatform({ x: -3.2, y: 56.0, z: -39.6, w: 4.0, d: 3.8, type: 'crumble' });
+  // Floating Grapple Orb right above the crumble cluster for stylish aerial zip!
+  addGrappleOrb({ x: 0.4, y: 61.2, z: -42.5 });
   addPlatform({ x: 1.8, y: 57.2, z: -46.2, w: 4.0, d: 3.8, type: 'crumble' });
   addCrystal(1.8, 59.8, -46.2, 9);
 
@@ -369,11 +452,9 @@ export function createParkourCourse(scene, textures) {
   addPlatform({ x: 0, y: 58.2, z: -63.0, w: 5.4, d: 5.4, type: 'bounce', bouncePower: 34.5, hasUnderside: true });
   addCrystal(0, 67.0, -66.8, 10);
   addCrystal(0, 71.5, -70.6, 11);
-  // Elevated landing deck reached by wind pad!
   addPlatform({ x: 0, y: 69.5, z: -75.2, w: 9.2, d: 8.6, type: 'stone', hasUnderside: true });
   addSweeper({ x: 0, y: 70.9, z: -75.2, armLength: 4.4, speed: -1.9, phase: 0.5 });
 
-  // Spiral upward stairs around open air
   const spiral = [
     [-6.5, 70.8, -83.5],
     [-10.2, 72.4, -90.0],
@@ -386,25 +467,24 @@ export function createParkourCourse(scene, textures) {
     if (i === 1 || i === 3) addCrystal(sx, sy + 2.4, sz, 12 + i);
   });
 
-  // Stage 4: Pendulum Causeway ("天钟悬桥")
+  // Stage 4: Pendulum Causeway + Wind Boost Strip ("天钟悬桥")
   addPlatform({ x: 11.5, y: 78.2, z: -93.0, w: 8.5, d: 8.5, type: 'checkpoint', checkpointIndex: 3, hasUnderside: true });
-  // Long stone bridge guarded by 2 swinging stone pendulums
   addPlatform({ x: 11.5, y: 78.2, z: -112.0, w: 5.4, d: 28.0, type: 'stone', hasUnderside: true });
+  addBoostStrip({ x: 11.5, y: 78.9, z: -112.0, w: 2.8, d: 25.0 });
   addPendulum({ x: 11.5, pivotY: 88.2, z: -105.0, chainLen: 7.4, maxAngle: 0.65, speed: 1.55, phase: 0 });
   addCrystal(11.5, 81.2, -112.0, 14);
   addPendulum({ x: 11.5, pivotY: 88.2, z: -119.0, chainLen: 7.4, maxAngle: 0.65, speed: 1.75, phase: Math.PI });
   addCrystal(11.5, 81.2, -124.5, 15);
 
-  // Stage 5: Final Ascent — Crumble + Moving + Double Sweeper + Spring Pad to Summit ("星穹之巅")
+  // Stage 5: Final Ascent — Crumble + Moving + Spring Pad + Grapple Orb to Summit ("星穹之巅")
   addPlatform({ x: 11.5, y: 79.0, z: -131.5, w: 8.5, d: 8.0, type: 'checkpoint', checkpointIndex: 4, hasUnderside: true });
   addPlatform({ x: 11.5, y: 80.2, z: -139.8, w: 4.0, d: 3.8, type: 'crumble' });
   addPlatform({ x: 11.5, y: 81.6, z: -147.8, w: 4.6, d: 4.2, type: 'moving', moveAxis: 'y', moveAmp: 2.6, moveSpeed: 1.35, movePhase: 0 });
   addCrystal(11.5, 86.2, -147.8, 16);
   addPlatform({ x: 11.5, y: 83.2, z: -156.0, w: 5.2, d: 5.2, type: 'bounce', bouncePower: 35.5, hasUnderside: true });
+  addGrappleOrb({ x: 11.5, y: 92.8, z: -162.0 });
   addCrystal(11.5, 93.0, -161.2, 17);
-  // Stepping stone right in front of Goal
   addPlatform({ x: 11.5, y: 94.5, z: -167.5, w: 6.4, d: 5.6, type: 'stone', hasUnderside: true });
-  // Final Grand Summit Goal Platform!
   const goalPlat = addPlatform({ x: 11.5, y: 95.4, z: -181.0, w: 13.0, d: 12.0, type: 'goal', hasUnderside: true });
   const goalPos = new THREE.Vector3(goalPlat.x, goalPlat.y + goalPlat.h * 0.5 + 1.5, goalPlat.z - 1.5);
 
@@ -443,7 +523,10 @@ export function createParkourCourse(scene, textures) {
     pendulums,
     checkpoints,
     crystals,
+    boostStrips,
+    grappleOrbs,
     goalPos,
+    stageNames: STAGE_NAMES,
     totalCheckpoints: checkpoints.length,
     totalCrystals: crystals.length,
     setVisible(v) {
@@ -452,6 +535,17 @@ export function createParkourCourse(scene, textures) {
     reset: resetCourse,
     update(dt, elapsed) {
       if (!root.visible) return;
+
+      for (const bs of boostStrips) {
+        bs.mat.uniforms.uTime.value = elapsed;
+      }
+
+      for (const go of grappleOrbs) {
+        go.core.rotation.y += dt * 2.2;
+        go.ring1.rotation.y -= dt * 1.6;
+        go.ring1.rotation.x += dt * 0.9;
+        go.ring2.rotation.z += dt * 2.1;
+      }
 
       for (const p of platforms) {
         const prevX = p.x, prevY = p.y, prevZ = p.z;
