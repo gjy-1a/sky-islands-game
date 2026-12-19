@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sky">#12334B</color>
+    <style name="GameTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/sky</item>
+        <item name="android:colorAccent">#FFD986</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

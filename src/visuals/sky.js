@@ -126,7 +126,7 @@ export const WEATHER_PRESETS = [
   { id: 'rain', label: '云雨虹桥' },
 ];
 
-export function createSkySystem(scene, textures) {
+export function createSkySystem(scene, textures, mobile = false) {
   const rand = createSeededRandom(2026);
   const sunDir = new THREE.Vector3(0.5, 0.4, 0.5).normalize();
 
@@ -242,6 +242,8 @@ export function createSkySystem(scene, textures) {
 
         col += (hash21(gl_FragCoord.xy) - 0.5) * 0.009;
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -301,8 +303,8 @@ export function createSkySystem(scene, textures) {
   // Lights
   const sunLight = new THREE.DirectionalLight('#ffe2b0', 3.1);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.width = 2048;
-  sunLight.shadow.mapSize.height = 2048;
+  sunLight.shadow.mapSize.width = mobile ? 1024 : 2048;
+  sunLight.shadow.mapSize.height = mobile ? 1024 : 2048;
   sunLight.shadow.camera.near = 20;
   sunLight.shadow.camera.far = 700;
   const sBound = 240;
@@ -431,6 +433,8 @@ export function createSkySystem(scene, textures) {
         col += (hash21(gl_FragCoord.xy) - 0.5) * 0.006;
         float alpha = 1.0 - smoothstep(950.0, 1180.0, vDist);
         gl_FragColor = vec4(col, alpha * 0.95);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -478,7 +482,7 @@ export function createSkySystem(scene, textures) {
         isBottom ? -4 - rand() * 5 : rand() * 10,
         (rand() - 0.5) * 28
       );
-      cluster.add(sprite);
+      if (!mobile || p < 4) cluster.add(sprite);
     }
 
     cloudClusters.push({ group: cluster, speed });
@@ -516,6 +520,8 @@ export function createSkySystem(scene, textures) {
         float shimmer = 0.8 + 0.2 * sin(vUv.x * 14.0 + uTime * 0.8);
         float alpha = (edge > 0.001 ? pow(edge, 2.2) : 0.0) * vertical * shimmer * uStrength;
         gl_FragColor = vec4(uColor, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -627,6 +633,8 @@ export function createSkySystem(scene, textures) {
         vec3 col = spectral(t);
         float bandAlpha = softBand > 0.001 ? pow(softBand, 1.35) : 0.0;
         gl_FragColor = vec4(col, bandAlpha * footFade * uOpacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

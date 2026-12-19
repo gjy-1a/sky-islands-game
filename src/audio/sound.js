@@ -393,6 +393,9 @@ export function createSoundEngine() {
 
   return {
     ensureStarted,
+    suspend() {
+      if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {});
+    },
     setMuted,
     isMuted: () => muted,
     setRainIntensity,

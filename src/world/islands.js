@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createSeededRandom, fbm2D, fbm3D, ridgedFbm2D, clamp, smoothstep } from '../math/noise.js';
 import { ISLAND_DEFS, SATELLITE_ISLETS, BRIDGE_LINKS } from './layout.js';
 
@@ -10,6 +11,43 @@ const THEME_PALETTES = {
   highland: { grass: '#4f7f64', grassAlt: '#73997d', foliage: ['#2c5c50', '#3d7362', '#588c79'], cliffTop: '#858e96', cliffDeep: '#3c4352' },
   zenith: { grass: '#5f8f5e', grassAlt: '#8db06e', foliage: ['#3f7854', '#c9a64c', '#5e9668'], cliffTop: '#b5aa94', cliffDeep: '#524e52' },
 };
+
+// Batch only fixed geometry in local island space so frustum culling still works per island.
+function batchParts(parent, meshes, material, tint = false) {
+  if (!meshes.length) return;
+  const parts = meshes.map(mesh => {
+    mesh.updateMatrix();
+    const geometry = mesh.geometry.applyMatrix4(mesh.matrix);
+    if (tint) {
+      const colors = new Float32Array(geometry.attributes.position.count * 3);
+      for (let i = 0; i < colors.length; i += 3) mesh.material.color.toArray(colors, i);
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    }
+    return geometry;
+  });
+  const result = new THREE.Mesh(mergeGeometries(parts), material);
+  result.castShadow = meshes[0].castShadow;
+  result.receiveShadow = meshes[0].receiveShadow;
+  parent.remove(...meshes);
+  parent.add(result);
+  for (const part of parts) part.dispose();
+}
+
+function batchForest(group, trees, materials) {
+  const trunks = [], leaves = [];
+  for (const tree of trees) {
+    tree.updateMatrix();
+    for (const part of tree.children) {
+      part.applyMatrix4(tree.matrix);
+      (part.material === materials.wood ? trunks : leaves).push(part);
+    }
+  }
+  batchParts(group, trunks, materials.wood);
+  // Cone canopies have indices, broadleaf puffs do not.
+  for (const indexed of [true, false]) {
+    batchParts(group, leaves.filter(m => !!m.geometry.index === indexed), materials.canopy, true);
+  }
+}
 
 // Shared terrain surface height function so props & player collider match the sculpted mesh exactly
 export function sampleIslandTopHeight(def, lx, lz) {
@@ -173,6 +211,9 @@ function buildFloatingIslandMesh(def, materials) {
     }
   }
 
+  for (const mat of [materials.boulder, materials.vine, materials.cliffShard]) {
+    batchParts(group, group.children.filter(m => m.material === mat), mat);
+  }
   return { group, palette, rand };
 }
 
@@ -653,12 +694,22 @@ function buildRopeBridge(pA, pB, materials) {
 
   const leftRope = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropeLeftPts), steps, 0.07, 5), materials.rope);
   const rightRope = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropeRightPts), steps, 0.07, 5), materials.rope);
+  batchParts(group, [...group.children], materials.wood);
   group.add(leftRope, rightRope);
   return group;
 }
 
-export function createWorldIslands(scene, textures) {
+export function createWorldIslands(scene, textures, mobile = false) {
+  // Animate the batched foliage at the vertex level on touch devices.
+  const breeze = { value: 0 };
+  const canopy = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.87 });
+  canopy.onBeforeCompile = shader => {
+    shader.uniforms.uBreeze = breeze;
+    shader.vertexShader = 'uniform float uBreeze;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\ntransformed.x += 0.11 * sin(uBreeze + position.z * 0.27 + position.x * 0.15);');
+  };
   const materials = {
+    canopy,
     islandRock: new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.rockMap,
@@ -724,6 +775,7 @@ export function createWorldIslands(scene, textures) {
   const islandColliders = [];
   const worldGroup = new THREE.Group();
   const byId = new Map();
+  const cameraBlockers = [];
 
   // Build main 7 themed islands
   for (const def of ISLAND_DEFS) {
@@ -742,6 +794,8 @@ export function createWorldIslands(scene, textures) {
     const [bx, , bz] = def.beaconOffset;
     const by = sampleIslandTopHeight(def, bx, bz);
     const beacon = buildBeacon(def, bx, by, bz, materials, textures);
+    // Retain emissive halos and beams without seven dynamic point lights on phones.
+    if (mobile) beacon.beaconLight.visible = false;
     group.add(beacon.group);
     beacons.push(beacon);
 
@@ -791,6 +845,7 @@ export function createWorldIslands(scene, textures) {
     tufts.instanceMatrix.needsUpdate = true;
     group.add(tufts);
 
+    const trees = [];
     // Swaying realistic trees scattered outside landmark center
     for (let t = 0; t < def.treeCount; t++) {
       const ang = rand() * Math.PI * 2;
@@ -809,9 +864,22 @@ export function createWorldIslands(scene, textures) {
       tree.position.set(tx, ty - 0.25, tz);
       tree.scale.setScalar(0.78 + rand() * 0.48);
       tree.rotation.y = rand() * Math.PI * 2;
-      group.add(tree);
-      animatedProps.push({ type: 'sway', mesh: tree, phase: rand() * Math.PI * 2, amp: 0.025 + rand() * 0.02 });
+      const phase = rand() * Math.PI * 2, amp = 0.025 + rand() * 0.02;
+      // Keep the disembarkation point and the initial follow-camera line clear.
+      const spawnZ = Math.min(10, def.radius * 0.36);
+      if (Math.abs(tx - 3.5) < 3.4 && tz > spawnZ - 2.5 && tz < spawnZ + 12) continue;
+      if (mobile) trees.push(tree);
+      else {
+        group.add(tree);
+        animatedProps.push({ type: 'sway', mesh: tree, phase, amp });
+      }
     }
+    if (mobile) batchForest(group, trees, materials);
+    const solid = [];
+    group.traverse(obj => {
+      if (obj.isMesh && !obj.isInstancedMesh && !obj.material.transparent && obj.castShadow) solid.push(obj);
+    });
+    cameraBlockers.push({ def, solid });
   }
 
   // Build satellite islets
@@ -819,6 +887,7 @@ export function createWorldIslands(scene, textures) {
     const { group, palette, rand } = buildFloatingIslandMesh(islet, materials);
     worldGroup.add(group);
     islandColliders.push(islet);
+    const trees = [];
     const tc = 2 + Math.floor(rand() * 3);
     for (let t = 0; t < tc; t++) {
       const a = rand() * Math.PI * 2;
@@ -829,8 +898,9 @@ export function createWorldIslands(scene, textures) {
       const tree = buildTree(rand() > 0.5 ? 'pine' : 'broadleaf', palette, rand, materials);
       tree.position.set(tx, ty - 0.2, tz);
       tree.scale.setScalar(0.6 + rand() * 0.35);
-      group.add(tree);
+      trees.push(tree);
     }
+    batchForest(group, trees, materials);
   }
 
   // Connect nearby islands/islets with sagging rope bridges
@@ -871,6 +941,7 @@ export function createWorldIslands(scene, textures) {
 
   return {
     worldGroup,
+    cameraBlockers,
     bridgeSegs,
     beacons,
     waterfalls,
@@ -878,6 +949,7 @@ export function createWorldIslands(scene, textures) {
     sampleIslandTopHeight,
     update(dt, elapsed) {
       waterUniforms.uTime.value = elapsed;
+      breeze.value = elapsed * 1.15;
 
       for (const prop of animatedProps) {
         if (prop.type === 'spin') {

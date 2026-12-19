@@ -18,3 +18,10 @@ npm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local Android signing material
+*.jks
+*.p12
+*.keystore
+*.idsig
+signing/

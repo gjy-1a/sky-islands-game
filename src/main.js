@@ -1,8 +1,6 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { createGraphics, touch } from './visuals/quality.js';
+import { loadJourney, saveJourney, readProgress, collected, restoreItems } from './ui/journey.js';
 
 import { createProceduralTextures } from './visuals/textures.js';
 import { createSkySystem } from './visuals/sky.js';
@@ -16,43 +14,30 @@ import { createRecordsManager, ACHIEVEMENT_DEFS } from './ui/records.js';
 import { ISLAND_DEFS } from './world/layout.js';
 
 const canvas = document.getElementById('game-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-
+document.body.classList.toggle('touch', touch);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 2200);
-
-// HDR Post-processing pipeline (toggleable anytime via B or toolbar button!)
-const composer = new EffectComposer(renderer);
-const renderPass = new RenderPass(scene, camera);
-const bloomPass = new UnrealBloomPass(
-  new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.22, // delicate ethereal bloom strength
-  0.48, // soft radius
-  0.88  // high threshold so morning clouds stay crisp while crystals, aurora & lanterns glow!
-);
-const outputPass = new OutputPass();
-composer.addPass(renderPass);
-composer.addPass(bloomPass);
-composer.addPass(outputPass);
-let bloomEnabled = true;
+const saved = loadJourney();
+const preferences = saved?.preferences || {};
+const graphics = createGraphics(canvas, scene, camera, preferences);
+const renderer = graphics.renderer;
 
 // Build world systems
 const textures = createProceduralTextures();
-const sky = createSkySystem(scene, textures);
-const world = createWorldIslands(scene, textures);
+const sky = createSkySystem(scene, textures, touch);
+const world = createWorldIslands(scene, textures, touch);
 const interactives = createInteractives(scene, textures, world.sampleIslandTopHeight);
 const glider = createGlider(scene, textures, world.sampleIslandTopHeight);
 const parkourCourse = createParkourCourse(scene, textures);
 const runner = createRunner(scene, textures);
 const sound = createSoundEngine();
 const records = createRecordsManager();
+const progress = readProgress(saved, world, interactives, parkourCourse);
+const byId = id => document.getElementById(id);
+const pausePanel = byId('pause-panel');
+const ignite = byId('btn-ignite');
+const atlasBtn = byId('atlas-btn');
+const qualityBtn = byId('btn-quality');
 
 const islandTerrainConfig = {
   islandColliders: world.islandColliders,
@@ -109,7 +94,6 @@ const eventToast = document.getElementById('event-toast');
 const toastKicker = document.getElementById('toast-kicker');
 const toastTitle = document.getElementById('toast-title');
 const statusBanner = document.getElementById('status-banner');
-const helpPopover = document.getElementById('help-popover');
 const helpFlightBody = document.getElementById('help-flight-body');
 const helpParkourBody = document.getElementById('help-parkour-body');
 const helpAchCount = document.getElementById('help-ach-count');
@@ -157,15 +141,22 @@ const touchKnob = document.getElementById('touch-knob');
 // Game state
 let state = 'title'; // 'title' | 'playing' | 'photo' | 'victory'
 let activeMode = 'flight'; // 'flight' | 'parkour' | 'stroll'
-let freeRoamAfterWin = false;
+let lastResult = '';
+let pendingBeaconWin = saved?.pendingBeacons === true && progress.beacons === world.beacons.length;
+let saveTimer = 0, dirty = false;
+let journeyStarted = !!saved;
+let currentRun = progress.run;
+let lastStrollIsland = ISLAND_DEFS.find(i => i.id === saved?.island) || ISLAND_DEFS[0];
+let flightPose = progress.pose;
+let confirmingRestart = false;
 
 // Flight counters & Ring Time-Trial state
-let crystalsCollected = 0;
-let beaconsLit = 0;
-let lotusesCollected = 0;
+let crystalsCollected = progress.crystals;
+let beaconsLit = progress.beacons;
+let lotusesCollected = progress.lotuses;
 let comboCount = 0;
 let comboTimer = 0;
-let playTime = 0;
+let playTime = progress.time;
 let currentIslandId = null;
 let landableIsland = null;
 
@@ -175,14 +166,15 @@ let ringTrialTime = 0;
 
 // Parkour counters
 let parkourCrystals = 0;
-let parkourTime = 0;
-let parkourWon = false;
+let parkourTime = currentRun.time;
+let parkourWon = currentRun.complete;
 
 let toastTimer = 0;
 let achTimer = 0;
 let cameraFreeMode = false;
 let clickToMoveEnabled = false;
 let moveTarget = null;
+let destinationName = '';
 
 // Reusable glowing 3D waypoint marker
 const waypointGroup = new THREE.Group();
@@ -224,10 +216,12 @@ const hitPoint = new THREE.Vector3();
 
 function clearMoveTarget() {
   moveTarget = null;
+  destinationName = '';
   waypointGroup.visible = false;
 }
 
-function setMoveTarget(pt) {
+function setMoveTarget(pt, label = '') {
+  destinationName = label;
   if (!moveTarget) moveTarget = new THREE.Vector3();
   moveTarget.copy(pt);
   waypointGroup.position.copy(pt);
@@ -395,7 +389,7 @@ const keyMap = {
 function triggerActionX() {
   if (state !== 'playing') return;
   if (activeMode === 'flight') {
-    const dir = input.left ? 1 : input.right ? -1 : 1;
+    const dir = getMergedInput().right ? -1 : 1;
     if (glider.triggerBarrelRoll(dir)) {
       sound.playRoll();
     }
@@ -419,10 +413,13 @@ function triggerLandOrTakeoff() {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyP' || (e.code === 'Escape' && state === 'photo')) {
+  if (e.code === 'Escape') { if (!e.repeat) window.skyBack(); return; }
+  if (state === 'paused' || state === 'victory' || state === 'title') return;
+  if (e.code === 'KeyP') {
     if (state === 'playing' || state === 'photo') togglePhotoMode();
     return;
   }
+  if (state === 'photo') return;
   if (keyMap[e.code]) {
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     input[keyMap[e.code]] = true;
@@ -444,7 +441,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyT') cycleTimePreset();
   if (e.code === 'KeyY') cycleWeatherPreset();
   if (e.code === 'KeyB') toggleBloom();
-  if (e.code === 'KeyH') helpPopover.classList.toggle('hidden');
+  if (e.code === 'KeyH') pauseGame('guide');
   if (e.code === 'KeyC' && activeMode === 'flight') toggleCamMode();
   if (e.code === 'KeyM') toggleMute();
 
@@ -475,9 +472,40 @@ window.addEventListener('keyup', (e) => {
   if (keyMap[e.code]) input[keyMap[e.code]] = false;
 });
 
-// Pointer & Responsive Touch Virtual Joystick handling
+// Independent pointer IDs allow simultaneous steering, looking, and action buttons.
+const photoTouches = new Map();
+const heldButtons = new Map();
+function releaseControls() {
+  queuedIgnite = false;
+  Object.keys(input).forEach(key => { input[key] = false; });
+  touchInput.active = isDragging = false;
+  touchInput.id = dragPointerId = null;
+  touchInput.forward = touchInput.back = touchInput.left = touchInput.right = 0;
+  touchJoystick.classList.add('hidden-instant');
+  byId('stick-rest').classList.remove('moving');
+  for (const button of heldButtons.keys()) button.classList.remove('active');
+  heldButtons.clear();
+  photoTouches.clear();
+  runner.state.queuedJump = runner.state.queuedDash = runner.state.queuedGrapple = runner.state.lastJumpPressed = false;
+}
+function zoom(delta) {
+  if (activeMode !== 'flight') parkourCamDist = THREE.MathUtils.clamp(parkourCamDist + delta * 0.009, 3.6, 22);
+  else camDistance = THREE.MathUtils.clamp(camDistance + delta * 0.01, 8.5, 30);
+}
+function pinchDistance() {
+  const [a, b] = photoTouches.values();
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
 canvas.addEventListener('pointerdown', (e) => {
+  if (state !== 'playing' && state !== 'photo') return;
+  if (e.pointerType === 'touch') canvas.setPointerCapture(e.pointerId);
+  if (state === 'photo' && e.pointerType === 'touch') {
+    if (photoTouches.size >= 2) return;
+    photoTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (photoTouches.size > 1) return;
+  }
   if (e.pointerType === 'touch' && state === 'playing' && e.clientX < window.innerWidth * 0.44 && !touchInput.active) {
+    byId('stick-rest').classList.add('moving');
     touchInput.active = true;
     touchInput.id = e.pointerId;
     touchInput.originX = e.clientX;
@@ -489,7 +517,7 @@ canvas.addEventListener('pointerdown', (e) => {
     clearMoveTarget();
     return;
   }
-  if (e.button !== 0 && e.pointerType === 'mouse') return;
+  if (isDragging || (e.button !== 0 && e.pointerType === 'mouse')) return;
   isDragging = true;
   dragPointerId = e.pointerId;
   pointerDownX = e.clientX;
@@ -499,6 +527,14 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  if (photoTouches.has(e.pointerId)) {
+    const prev = photoTouches.size === 2 ? pinchDistance() : 0;
+    photoTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (prev) {
+      zoom((prev - pinchDistance()) * 5);
+      return;
+    }
+  }
   if (touchInput.active && e.pointerId === touchInput.id) {
     const dx = e.clientX - touchInput.originX;
     const dy = e.clientY - touchInput.originY;
@@ -507,10 +543,13 @@ window.addEventListener('pointermove', (e) => {
     const clamped = Math.min(dist, maxR);
     const ang = Math.atan2(dy, dx);
     touchKnob.style.transform = `translate(${Math.cos(ang) * clamped}px, ${Math.sin(ang) * clamped}px)`;
-    touchInput.forward = dy < -12;
-    touchInput.back = dy > 14;
-    touchInput.left = dx < -12;
-    touchInput.right = dx > 12;
+    const strength = THREE.MathUtils.clamp((dist - 7) / (maxR - 7), 0, 1);
+    const axis = v => Math.abs(v) < 0.11 ? 0 : v;
+    const x = axis(Math.cos(ang)) * strength, y = axis(Math.sin(ang)) * strength;
+    touchInput.forward = Math.max(-y, 0);
+    touchInput.back = Math.max(y, 0);
+    touchInput.left = Math.max(-x, 0);
+    touchInput.right = Math.max(x, 0);
     return;
   }
   if (!isDragging || e.pointerId !== dragPointerId) return;
@@ -528,7 +567,15 @@ window.addEventListener('pointermove', (e) => {
 });
 
 function handlePointerEnd(e) {
+  if (photoTouches.delete(e.pointerId) && photoTouches.size) {
+    const [id, pt] = photoTouches.entries().next().value;
+    dragPointerId = id;
+    lastPointerX = pt.x;
+    lastPointerY = pt.y;
+    return;
+  }
   if (touchInput.active && e.pointerId === touchInput.id) {
+    byId('stick-rest').classList.remove('moving');
     touchInput.active = false;
     touchInput.id = null;
     touchInput.forward = touchInput.back = touchInput.left = touchInput.right = false;
@@ -536,7 +583,7 @@ function handlePointerEnd(e) {
     return;
   }
   if (isDragging && e.pointerId === dragPointerId) {
-    if (e.target === canvas) {
+    if (e.target === canvas && e.type === 'pointerup' && state === 'playing') {
       const moved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
       if (moved < 6) pickMoveTargetFromEvent(e);
     }
@@ -547,13 +594,7 @@ function handlePointerEnd(e) {
 window.addEventListener('pointerup', handlePointerEnd);
 window.addEventListener('pointercancel', handlePointerEnd);
 
-canvas.addEventListener('wheel', (e) => {
-  if (activeMode !== 'flight') {
-    parkourCamDist = Math.max(3.6, Math.min(22, parkourCamDist + e.deltaY * 0.009));
-  } else {
-    camDistance = Math.max(8.5, Math.min(30, camDistance + e.deltaY * 0.01));
-  }
-}, { passive: true });
+canvas.addEventListener('wheel', e => zoom(e.deltaY), { passive: true });
 
 // UI Helpers
 function showToast(kicker, title, duration = 2.5) {
@@ -564,6 +605,7 @@ function showToast(kicker, title, duration = 2.5) {
 }
 
 function cycleTimePreset() {
+  dirty = true;
   const next = sky.setTimePreset(sky.getPresetIndex() + 1);
   timeLabel.textContent = next.label;
   showToast('天色更迭', next.label, 1.8);
@@ -571,6 +613,7 @@ function cycleTimePreset() {
 }
 
 function cycleWeatherPreset() {
+  dirty = true;
   sound.ensureStarted();
   const next = sky.setWeatherPreset(sky.getWeatherIndex() + 1);
   weatherLabel.textContent = next.label;
@@ -579,14 +622,21 @@ function cycleWeatherPreset() {
   if (next.id === 'rain') tryUnlockAchievement('aurora_gazer');
 }
 
+function syncQuality() {
+  qualityBtn.textContent = '画质 · ' + graphics.quality;
+  btnBloom.disabled = !graphics.supportsHDR;
+  btnBloom.classList.toggle('toggle-on', graphics.bloom);
+  bloomLabel.textContent = !graphics.supportsHDR ? '辉光不可用' : graphics.bloom ? '辉光 · 开' : '辉光 · 关';
+}
 function toggleBloom() {
-  bloomEnabled = !bloomEnabled;
-  btnBloom.classList.toggle('toggle-on', bloomEnabled);
-  bloomLabel.textContent = bloomEnabled ? '辉光: 开' : '辉光: 关';
-  showToast('画质切换', bloomEnabled ? 'HDR 电影辉光已开启' : '标准锐利画质', 1.5);
+  graphics.toggleBloom();
+  syncQuality();
+  saveProgress();
 }
 
 function togglePhotoMode() {
+  releaseControls();
+  dirty = true;
   if (state === 'playing') {
     state = 'photo';
     cameraFreeMode = true;
@@ -602,9 +652,12 @@ function togglePhotoMode() {
 
 function downloadPhotoScreenshot() {
   // Render a fresh frame directly before reading pixel buffer so screenshot is never blank!
-  if (bloomEnabled) composer.render();
-  else renderer.render(scene, camera);
+  graphics.render();
   const url = canvas.toDataURL('image/png');
+  if (window.SkyIslands?.savePng) {
+    window.SkyIslands.savePng(url);
+    return;
+  }
   const a = document.createElement('a');
   a.href = url;
   a.download = `云端群岛-${activeMode}-${Date.now()}.png`;
@@ -618,6 +671,7 @@ function toggleCamMode() {
 }
 
 function toggleMute() {
+  dirty = true;
   sound.ensureStarted();
   const next = !sound.isMuted();
   sound.setMuted(next);
@@ -626,6 +680,7 @@ function toggleMute() {
 
 function toggleRingTrial() {
   if (activeMode !== 'flight' || state !== 'playing') return;
+  clearMoveTarget();
   ringTrialActive = !ringTrialActive;
   btnRingTrial.classList.toggle('trial-active', ringTrialActive);
   if (ringTrialActive) {
@@ -640,11 +695,13 @@ function toggleRingTrial() {
     ringTrialLabel.textContent = '穿环赛';
     interactives.setActiveTrialRing(-1);
     pillTimer.classList.add('hidden-instant');
-    showToast('竞速已取消', '恢复自由飞行探索', 1.6);
+    if (pendingBeaconWin) finishBeacons();
+    else showToast('竞速已取消', '恢复自由飞行探索', 1.6);
   }
 }
 
 function updateObjectiveHUD() {
+  if (state === 'playing') dirty = true;
   if (activeMode === 'flight') {
     labelPrimary.textContent = '信标';
     hudPrimary.textContent = `${beaconsLit} / ${world.beacons.length}`;
@@ -674,6 +731,7 @@ function selectTitleMode(modeName) {
   parkourCourse.setVisible(modeName === 'parkour');
 
   if (modeName === 'flight') {
+    glider.reset();
     startSubtitle.textContent = '乘风穿越云海，点亮七座古老浮岛信标，挑战穿环竞速或随时降落漫步';
     startBtn.textContent = '开始飞行';
     startLegend.innerHTML =
@@ -710,9 +768,33 @@ function selectTitleMode(modeName) {
     runner.setVisible(true);
     runner.fullReset(new THREE.Vector3(4, sy + 0.5, 12));
   }
+  const hasRun = currentRun.time > 0 && !currentRun.complete;
+  const notes = {
+    flight: '信标 ' + beaconsLit + ' / ' + world.beacons.length + '　风晶 ' + crystalsCollected + ' / ' + interactives.totalCrystals,
+    stroll: lastStrollIsland.name + '　灵莲 ' + lotusesCollected + ' / ' + interactives.totalLotuses,
+    parkour: hasRun ? parkourCourse.stageNames[currentRun.checkpoint] + '　' + formatTime(currentRun.time, true) : '五段试炼 · 挑战个人最佳',
+  };
+  if (journeyStarted && (modeName !== 'parkour' || hasRun)) {
+    startBtn.textContent = {flight:'继续飞行', parkour:'继续跑酷', stroll:'继续漫步'}[modeName];
+  }
+  byId('journey-note').textContent = notes[modeName];
+  if (touch) {
+    startSubtitle.textContent = {
+      flight: '穿越云海，点亮七座浮岛的风之信标。',
+      parkour: '踏上漂浮的云阶，借牵星引跃上星穹祭坛。',
+      stroll: '走过吊桥与飞瀑，寻齐十四朵月华灵莲。',
+    }[modeName];
+    startLegend.textContent = modeName === 'flight' ? '左手滑动转向，右手按住爬升或下降' : '左手滑动移动，右手拖动视角，轻点跳跃可二段跳';
+  }
 }
 
 function applyModeHUD() {
+  releaseControls();
+  document.body.dataset.mode = activeMode;
+  ignite.classList.add('hidden-instant');
+  btnLandIsland.classList.add('hidden-instant');
+  statusBanner.classList.add('hidden');
+  atlasBtn.classList.toggle('hidden-instant', activeMode === 'parkour');
   const isFlight = activeMode === 'flight';
   const isParkour = activeMode === 'parkour';
   const isStroll = activeMode === 'stroll';
@@ -758,6 +840,8 @@ function applyModeHUD() {
 
 function teleportStrollToIsland(isl, announce = true) {
   clearMoveTarget();
+  lastStrollIsland = isl;
+  dirty = true;
   const lx = 3.5;
   const lz = Math.min(10, isl.radius * 0.36);
   const gy = isl.y + world.sampleIslandTopHeight(isl, lx, lz);
@@ -768,13 +852,17 @@ function teleportStrollToIsland(isl, announce = true) {
   interactives.spawnBurst(spawn, '#ffd8e6', 22, 12);
   sound.playLotus();
   parkourCamYaw = 0;
+  parkourCamPitch = 0.39;
   smoothCamPos.set(spawn.x, spawn.y + 4.8, spawn.z + 10.5);
-  smoothLookAt.set(isl.x, isl.y + 3, isl.z);
+  smoothLookAt.set(spawn.x, spawn.y + 1.65, spawn.z);
   if (announce) showToast('御风传送', isl.name, 2.0);
 }
 
 // Seamless transition: Flight -> Land on Island & Walk as Fairy Maiden!
 function landOnIsland(isl) {
+  lastStrollIsland = isl;
+  flightPose = null;
+  dirty = true;
   clearMoveTarget();
   ringTrialActive = false;
   btnRingTrial.classList.remove('trial-active');
@@ -802,13 +890,14 @@ function landOnIsland(isl) {
   parkourCamYaw = glider.state.yaw;
   parkourCamPitch = 0.28;
   applyModeHUD();
-  showToast('已降落浮岛', `${isl.name} · 寻觅月华灵莲或按 L 再次起飞`, 2.8);
+  showToast('已降落浮岛', `${isl.name} · 寻觅月华灵莲`, 2.8);
 }
 
 // Seamless transition: Island Stroll -> Board Glider & Take Off!
 function takeOffFromStroll() {
   clearMoveTarget();
   activeMode = 'flight';
+  dirty = true;
   runner.setVisible(false);
   parkourCourse.setVisible(false);
 
@@ -827,7 +916,24 @@ function takeOffFromStroll() {
 }
 
 function enterMode(modeName, resetProgress = false) {
+  if (state !== 'title' && !resetProgress) saveProgress();
+  if (state === 'playing' && activeMode === 'flight' && modeName === 'stroll' && !resetProgress && landableIsland) {
+    landOnIsland(landableIsland);
+    return;
+  }
+  if (state === 'playing' && activeMode === 'stroll' && modeName === 'flight' && !resetProgress) {
+    takeOffFromStroll();
+    return;
+  }
   sound.ensureStarted();
+  sound.setRainIntensity(sky.getWeatherIndex() === 2 ? 1 : 0);
+  if (camera.view?.enabled) camera.clearViewOffset();
+  landableIsland = null;
+  journeyStarted = true;
+  pausePanel.classList.add('hidden-instant');
+  cameraFreeMode = camLabel.textContent === '自由';
+  lastFrame = 0;
+  dirty = true;
   clearMoveTarget();
   activeMode = modeName;
   state = 'playing';
@@ -847,7 +953,8 @@ function enterMode(modeName, resetProgress = false) {
       comboCount = 0;
       comboTimer = 0;
       playTime = 0;
-      freeRoamAfterWin = false;
+      pendingBeaconWin = false;
+      flightPose = null;
       currentIslandId = null;
       ringTrialActive = false;
       btnRingTrial.classList.remove('trial-active');
@@ -855,17 +962,20 @@ function enterMode(modeName, resetProgress = false) {
       for (const b of world.beacons) b.reset();
       interactives.reset();
     }
-    if (glider.state.parked && !resetProgress) {
-      glider.launchFromParked();
-    } else {
-      glider.reset();
+    glider.reset();
+    if (flightPose && !resetProgress) {
+      const [x, y, z, yaw] = flightPose;
+      glider.state.position.set(x, y, z);
+      glider.root.position.copy(glider.state.position);
+      glider.state.yaw = yaw;
+      glider.state.velocity.set(-Math.sin(yaw) * 24, 0, -Math.cos(yaw) * 24);
     }
     glider.setVisible(true);
     camYawOffset = 0;
     camPitchOffset = 0.22;
-    smoothCamPos.set(glider.state.position.x, glider.state.position.y + 6.5, glider.state.position.z + 18);
-    smoothLookAt.set(0, 18, 0);
-    showToast('自由飞行', '云栖圣坛 · 驾风启航', 2.3);
+    smoothCamPos.copy(glider.state.position).add(new THREE.Vector3(Math.sin(glider.state.yaw) * 16, 6.5, Math.cos(glider.state.yaw) * 16));
+    smoothLookAt.copy(glider.state.position);
+    showToast('自由飞行', flightPose ? '已回到上次航线' : '云栖圣坛 · 驾风启航', 1.7);
   } else if (modeName === 'parkour') {
     ringTrialActive = false;
     btnRingTrial.classList.remove('trial-active');
@@ -874,19 +984,17 @@ function enterMode(modeName, resetProgress = false) {
     glider.setVisible(false);
     parkourCourse.setVisible(true);
     runner.setVisible(true);
-    if (resetProgress || parkourWon || parkourTime === 0) {
-      parkourCourse.reset();
-      parkourCrystals = 0;
-      parkourTime = 0;
-      parkourWon = false;
-      runner.fullReset(new THREE.Vector3(0, 43.2, 48));
-    } else {
-      // Always restore respawn anchor from the active Parkour checkpoint (never stale Island Stroll coords!)
-      const cp = parkourCourse.checkpoints[runner.state.checkpointIndex] || parkourCourse.checkpoints[0];
-      const cpSpawn = cp.pos.clone().add(new THREE.Vector3(0, 0.85, 0));
-      runner.state.respawnPos.copy(cpSpawn);
-      runner.resetToCheckpoint(cpSpawn);
+    if (resetProgress || currentRun.complete) {
+      currentRun = { time: 0, falls: 0, checkpoint: 0, crystals: [], complete: false };
     }
+    parkourTime = currentRun.time;
+    parkourWon = false;
+    parkourCourse.reset(currentRun.checkpoint);
+    parkourCrystals = restoreItems(parkourCourse.crystals, currentRun.crystals);
+    const cp = parkourCourse.checkpoints[currentRun.checkpoint];
+    runner.fullReset(cp.pos.clone().add(new THREE.Vector3(0, 0.85, 0)));
+    runner.state.checkpointIndex = currentRun.checkpoint;
+    runner.state.falls = currentRun.falls;
     parkourCamYaw = 0;
     parkourCamPitch = 0.34;
     smoothCamPos.set(runner.state.position.x, runner.state.position.y + 5.5, runner.state.position.z + 11.5);
@@ -903,18 +1011,23 @@ function enterMode(modeName, resetProgress = false) {
       lotusesCollected = 0;
       interactives.resetLotuses();
     }
-    const startIsl = ISLAND_DEFS[0];
+    const startIsl = resetProgress ? ISLAND_DEFS[0] : lastStrollIsland;
     glider.parkOnIsland(startIsl);
     runner.setVisible(true);
     teleportStrollToIsland(startIsl, false);
-    showToast('浮岛漫步', '云栖圣坛 · 采集灵莲或点左下角雷达传送', 2.8);
+    showToast('浮岛漫步', startIsl.name + ' · 点图鉴可传送', 2.0);
   }
 
   applyModeHUD();
 }
 
-function showVictoryModal({ eyebrow, title, medal, isNewBest, timeStr, col2Label, col2Val, falls = null, continueLabel, switchLabel }) {
+function showVictoryModal({ result, eyebrow, title, medal, isNewBest, timeStr, col2Label, col2Val, falls = null, continueLabel, switchLabel }) {
+  lastResult = result;
+  byId('restart-btn').textContent = lastResult === 'ring' ? '再赛一轮' : '重新开始';
+  byId('restart-btn').classList.toggle('hidden-instant', lastResult === 'parkour');
+  releaseControls();
   state = 'victory';
+  saveProgress();
   victoryEyebrow.textContent = eyebrow;
   victoryTitle.textContent = title;
   victoryMedal.textContent = medal;
@@ -966,7 +1079,7 @@ function handleParkourEvent(type, payload) {
     tryUnlockAchievement('parkour_clear');
     refreshRecordsUI();
     showVictoryModal({
-      eyebrow: '天穹试炼通关',
+      result: 'parkour', eyebrow: '天穹试炼通关',
       title: '成功登顶星穹祭坛！',
       medal,
       isNewBest,
@@ -999,18 +1112,7 @@ minimapWrap.addEventListener('click', (e) => {
       picked = isl;
     }
   }
-  if (!picked) return;
-  if (activeMode === 'stroll') {
-    teleportStrollToIsland(picked);
-  } else if (activeMode === 'flight') {
-    setMoveTarget(new THREE.Vector3(picked.x, picked.y + 14, picked.z));
-    if (!clickToMoveEnabled) {
-      clickToMoveEnabled = true;
-      btnClickMove.classList.add('toggle-on');
-      clickMoveLabel.textContent = '点地走: 开';
-    }
-    showToast('航点已锁定', `自动驾驶前往「${picked.name}」`, 2.0);
-  }
+  if (picked && !ringTrialActive) setIslandTarget(picked);
 });
 
 function drawRadarMinimap() {
@@ -1135,26 +1237,182 @@ function drawRadarMinimap() {
 }
 
 // Button Bindings
+function saveProgress() {
+  if (state === 'title') return true;
+  if (activeMode === 'parkour') {
+    currentRun = {
+      time: parkourTime, checkpoint: runner.state.checkpointIndex, falls: runner.state.falls,
+      crystals: collected(parkourCourse.crystals), complete: parkourWon,
+    };
+  } else if (activeMode === 'flight') {
+    flightPose = [...glider.state.position.toArray(), glider.state.yaw];
+  }
+  saveTimer = 0;
+  dirty = false;
+  return saveJourney({
+    mode: activeMode, flight: flightPose, island: lastStrollIsland.id,
+    time: playTime, pendingBeacons: pendingBeaconWin,
+    crystals: collected(interactives.crystals), lotuses: collected(interactives.lotuses),
+    beacons: world.beacons.flatMap((b, i) => b.lit ? [i] : []), run: currentRun,
+    preferences: {
+      quality: graphics.quality, bloom: graphics.bloom, muted: sound.isMuted(),
+      weather: sky.getWeatherIndex(), sky: sky.getPresetIndex(),
+    },
+  });
+}
+
+function setIslandTarget(isl) {
+  if (activeMode === 'stroll') {
+    teleportStrollToIsland(isl);
+  } else if (activeMode === 'flight') {
+    const beacon = world.beacons.find(b => b.id === isl.id);
+    const destination = beacon.worldPos.clone();
+    destination.y += 7;
+    setMoveTarget(destination, isl.name);
+    showToast('已锁定航点', '自动飞往「' + isl.name + '」', 1.8);
+  }
+}
+
+function drawAtlas() {
+  const browsing = activeMode === 'parkour' || ringTrialActive;
+  byId('atlas-intro').textContent = browsing ? '挑战进行中，仅查看探索进度' :
+    activeMode === 'flight' ? '选择岛屿自动导航，移动摇杆可随时接管' : '选择岛屿，即可传送到当地的草坪';
+  byId('island-list').replaceChildren(...ISLAND_DEFS.map((island, i) => {
+    const lit = world.beacons[i].lit;
+    const flowers = interactives.lotuses.filter(l => l.islandId === island.id);
+    const btn = document.createElement('button');
+    btn.disabled = browsing;
+    btn.classList.toggle('lit', lit);
+    const name = document.createElement('b');
+    name.textContent = (lit ? '✦ ' : '◇ ') + island.name;
+    const details = document.createElement('span');
+    details.textContent = (lit ? '已点亮' : '未点亮') + ' · 灵莲 ' + collected(flowers).length + '/' + flowers.length;
+    btn.append(name, details);
+    btn.onclick = () => { resumeGame(); setIslandTarget(island); };
+    return btn;
+  }));
+}
+
+function showPage(id) {
+  confirmingRestart = false;
+  byId('new-run').textContent = '重开当前模式';
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('selected', b.dataset.page === id));
+  document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== id);
+  document.querySelector('.page-body').scrollTop = 0;
+  if (id === 'atlas') drawAtlas();
+  if (id === 'guide') {
+    byId('touch-guide').textContent = {
+      flight: '左侧滑动控制方向与速度，右侧拖动看四周。按住加速消耗风能，翻滚可吸引风晶。靠近信标时点亮，低空时可降落。',
+      parkour: '左侧摇杆移动，右侧拖动转向。连续起跳可二段跳，接流霞闪跨过断层。在金色灵珠旁点牵星引即可飞跃。',
+      stroll: '左侧摇杆移动，右侧拖动转向。沿罗盘找灵莲，靠近信标即可点亮。点图鉴选岛传送，点御风起飞返回云海。',
+    }[activeMode];
+  }
+}
+
+function pauseGame(page = 'settings') {
+  if (state !== 'playing') return;
+  state = 'paused';
+  releaseControls();
+  sound.suspend();
+  const ok = saveProgress();
+  byId('save-tip').textContent = !ok ? '此设备暂时无法保存，请勿关闭游戏。' :
+    ringTrialActive ? '探索进度已保存。离开本局将结束穿环赛。' :
+    activeMode === 'parkour' ? '已保存至检查点 ' + (currentRun.checkpoint + 1) + '，用时和失误次数会保留。' :
+    '已自动保存进度。重开只会重置当前模式，保留成就和最佳纪录。';
+  byId('pause-title').textContent = {flight:'自由飞行', parkour:'云阶跑酷', stroll:'浮岛漫步'}[activeMode] + ' · 暂停';
+  hud.classList.add('hidden');
+  pausePanel.classList.remove('hidden-instant');
+  showPage(page);
+}
+
+function resumeGame() {
+  if (state !== 'paused') return;
+  saveProgress();
+  lastFrame = 0;
+  state = 'playing';
+  sound.ensureStarted();
+  hud.classList.remove('hidden');
+  pausePanel.classList.add('hidden-instant');
+}
+
+function background() {
+  if (state === 'playing') pauseGame();
+  else if (state === 'photo') saveProgress();
+  releaseControls();
+  lastFrame = 0;
+  sound.suspend();
+}
+window.skyBackground = background;
+window.skyBack = () => {
+  if (state === 'photo') togglePhotoMode();
+  else if (state === 'playing') pauseGame();
+  else if (state === 'paused') resumeGame();
+  else if (state === 'victory') continueBtn.click();
+  else return false;
+  return true;
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) background();
+  else if (state === 'photo') sound.ensureStarted();
+});
+window.addEventListener('pagehide', background);
+window.addEventListener('blur', () => { if (state === 'playing') pauseGame(); else releaseControls(); });
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  background();
+  window.showGameError('图形渲染已中断。请重新载入，或在设置里选择流畅画质。');
+});
+canvas.addEventListener('webglcontextrestored', () => location.reload());
+byId('pause-btn').onclick = () => pauseGame();
+byId('resume-btn').onclick = resumeGame;
+atlasBtn.onclick = () => pauseGame('atlas');
+byId('home-btn').onclick = () => {
+  saveProgress();
+  state = 'title';
+  ringTrialActive = false;
+  interactives.setActiveTrialRing(-1);
+  btnRingTrial.classList.remove('trial-active');
+  ringTrialLabel.textContent = '穿环赛';
+  clearMoveTarget();
+  speedVignette.style.opacity = '0';
+  pausePanel.classList.add('hidden-instant');
+  startOverlay.classList.remove('hidden');
+  startOverlay.classList.add('visible');
+  refreshRecordsUI();
+  selectTitleMode(activeMode);
+};
+byId('new-run').onclick = () => {
+  if (!confirmingRestart) {
+    confirmingRestart = true;
+    byId('new-run').textContent = '确认重开';
+    return;
+  }
+  enterMode(activeMode, true);
+};
+byId('tabs').querySelectorAll('button').forEach(b => b.onclick = () => showPage(b.dataset.page));
+qualityBtn.onclick = () => { graphics.cycle(); syncQuality(); saveProgress(); };
+byId('settings').addEventListener('click', () => {
+  if (state === 'paused') { sound.suspend(); saveProgress(); }
+});
+
 modeFlightBtn.addEventListener('click', () => selectTitleMode('flight'));
 modeParkourBtn.addEventListener('click', () => selectTitleMode('parkour'));
 modeStrollBtn.addEventListener('click', () => selectTitleMode('stroll'));
-startBtn.addEventListener('click', () => enterMode(activeMode, true));
+startBtn.addEventListener('click', () => enterMode(activeMode));
 
 pillModeFlight.addEventListener('click', () => { if (activeMode !== 'flight') enterMode('flight', false); });
 pillModeParkour.addEventListener('click', () => { if (activeMode !== 'parkour') enterMode('parkour', false); });
 pillModeStroll.addEventListener('click', () => { if (activeMode !== 'stroll') enterMode('stroll', false); });
 
-btnRingTrial.addEventListener('click', toggleRingTrial);
+btnRingTrial.addEventListener('click', () => { resumeGame(); toggleRingTrial(); });
 btnClickMove.addEventListener('click', toggleClickToMove);
 document.getElementById('btn-time').addEventListener('click', cycleTimePreset);
 document.getElementById('btn-weather').addEventListener('click', cycleWeatherPreset);
 btnBloom.addEventListener('click', toggleBloom);
-document.getElementById('btn-photo').addEventListener('click', togglePhotoMode);
+byId('btn-photo').addEventListener('click', () => { resumeGame(); togglePhotoMode(); });
 btnCam.addEventListener('click', toggleCamMode);
 document.getElementById('btn-mute').addEventListener('click', toggleMute);
-document.getElementById('btn-help').addEventListener('click', () => {
-  helpPopover.classList.toggle('hidden');
-});
+
 
 document.getElementById('photo-time-btn').addEventListener('click', cycleTimePreset);
 document.getElementById('photo-weather-btn').addEventListener('click', cycleWeatherPreset);
@@ -1171,21 +1429,35 @@ continueBtn.addEventListener('click', () => {
   if (activeMode === 'parkour') {
     enterMode('parkour', true);
   } else {
-    freeRoamAfterWin = true;
+    releaseControls();
+    lastFrame = 0;
     victoryOverlay.classList.add('hidden');
     victoryOverlay.classList.remove('visible');
     state = 'playing';
-    showToast('自由翱翔', '尽情探索云海与群岛', 2.4);
+    if (pendingBeaconWin) finishBeacons();
+    else showToast('自由翱翔', '尽情探索云海与群岛', 2.4);
   }
 });
 
 switchOtherBtn.addEventListener('click', () => {
   if (activeMode === 'parkour') enterMode('stroll', false);
-  else enterMode('parkour', true);
+  else enterMode('parkour', false);
 });
 
 document.getElementById('restart-btn').addEventListener('click', () => {
-  enterMode(activeMode, true);
+  if (lastResult === 'ring') {
+    victoryOverlay.classList.add('hidden');
+    victoryOverlay.classList.remove('visible');
+    state = 'playing';
+    glider.reset();
+    smoothCamPos.set(0, 32.5, 68);
+    smoothLookAt.copy(glider.state.position);
+    camYawOffset = 0;
+    camPitchOffset = 0.22;
+    clearMoveTarget();
+    lastFrame = 0;
+    toggleRingTrial();
+  } else enterMode(activeMode, true);
 });
 
 // Holdable on-screen controls
@@ -1194,21 +1466,29 @@ function bindHoldButton(id, field, onPressExtra) {
   if (!btn) return;
   const press = (e) => {
     e.preventDefault();
+    if (state !== 'playing' || heldButtons.has(btn)) return;
+    heldButtons.set(btn, e.pointerId);
+    btn.setPointerCapture(e.pointerId);
+    if (activeMode === 'flight' && field !== 'interact') clearMoveTarget();
     input[field] = true;
     btn.classList.add('active');
     if (onPressExtra) onPressExtra();
   };
-  const release = () => {
+  const release = e => {
+    if (!heldButtons.has(btn) || (e.pointerId != null && e.pointerId !== heldButtons.get(btn))) return;
+    heldButtons.delete(btn);
     input[field] = false;
     btn.classList.remove('active');
   };
   btn.addEventListener('pointerdown', press);
   btn.addEventListener('pointerup', release);
-  btn.addEventListener('pointerleave', release);
+  btn.addEventListener('lostpointercapture', release);
   btn.addEventListener('pointercancel', release);
   window.addEventListener('blur', release);
 }
 bindHoldButton('btn-climb', 'climb');
+bindHoldButton('btn-boost', 'boost');
+bindHoldButton('btn-ignite', 'interact', () => { queuedIgnite = true; });
 bindHoldButton('btn-descend', 'descend');
 bindHoldButton('btn-jump', 'climb', () => {
   if (activeMode !== 'flight') runner.state.queuedJump = true;
@@ -1227,12 +1507,7 @@ const btnDescendEl = document.getElementById('btn-descend');
 const btnJumpEl = document.getElementById('btn-jump');
 const btnDashEl = document.getElementById('btn-dash');
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setSize(window.innerWidth, window.innerHeight);
-});
+
 
 // Scratch vectors
 const desiredCamPos = new THREE.Vector3();
@@ -1240,8 +1515,24 @@ const lookTarget = new THREE.Vector3();
 const smoothCamPos = new THREE.Vector3(0, 32, 68);
 const smoothLookAt = new THREE.Vector3(0, 14, 0);
 const tmpVec = new THREE.Vector3();
-const clock = new THREE.Clock();
+let lastFrame = 0, queuedIgnite = false, courseTime = 0;
 let elapsed = 0;
+
+function finishBeacons() {
+  pendingBeaconWin = false;
+  const isNewBest = records.recordFlightWin(playTime, crystalsCollected);
+  const medal = records.gradeFlight(playTime, crystalsCollected);
+  refreshRecordsUI();
+  interactives.spawnBurst(new THREE.Vector3(0, 42, 0), '#ffe49e', 60, 32);
+  showVictoryModal({
+    result: 'beacons', eyebrow: '群岛重辉',
+    title: '七座风之信标已全部点亮', medal, isNewBest,
+    timeStr: formatTime(playTime),
+    col2Label: '风晶收集',
+    col2Val: crystalsCollected + ' / ' + interactives.totalCrystals,
+    continueLabel: '自由翱翔', switchLabel: '体验云阶跑酷',
+  });
+}
 
 function checkFlightInteractions(dt) {
   const p = glider.state.position;
@@ -1304,7 +1595,7 @@ function checkFlightInteractions(dt) {
           refreshRecordsUI();
           sound.playBeaconLit();
           showVictoryModal({
-            eyebrow: '疾风穿环赛完成',
+            result: 'ring', eyebrow: '疾风穿环赛完成',
             title: '八座天风铜环全部穿越！',
             medal,
             isNewBest,
@@ -1315,6 +1606,7 @@ function checkFlightInteractions(dt) {
             continueLabel: '继续飞行',
             switchLabel: '体验云阶跑酷',
           });
+          return;
         } else {
           interactives.setActiveTrialRing(ringTrialIndex);
           labelTimer.textContent = `穿环 ${ringTrialIndex}/${interactives.windRings.length}`;
@@ -1338,7 +1630,7 @@ function checkFlightInteractions(dt) {
         nearestDist = d;
         nearestUnlit = b;
       }
-      if (d < 12.5 || (input.interact && d < 22)) {
+      if (d < 12.5 || ((input.interact || queuedIgnite) && d < 22)) {
         if (b.ignite()) {
           beaconsLit += 1;
           glider.state.energy = glider.state.maxEnergy;
@@ -1348,37 +1640,25 @@ function checkFlightInteractions(dt) {
           tryUnlockAchievement('first_beacon');
           showToast(`信标点亮 (${beaconsLit}/${world.beacons.length})`, b.name, 2.8);
 
-          if (beaconsLit === world.beacons.length && !freeRoamAfterWin) {
+          if (beaconsLit === world.beacons.length) {
             tryUnlockAchievement('all_beacons');
-            const isNewBest = records.recordFlightWin(playTime, crystalsCollected);
-            const medal = records.gradeFlight(playTime, crystalsCollected);
-            refreshRecordsUI();
-            interactives.spawnBurst(new THREE.Vector3(0, 42, 0), '#ffe49e', 60, 32);
-            showVictoryModal({
-              eyebrow: '群岛重辉',
-              title: '七座风之信标已全部点亮',
-              medal,
-              isNewBest,
-              timeStr: formatTime(playTime),
-              col2Label: '风晶收集',
-              col2Val: `${crystalsCollected} / ${interactives.totalCrystals}`,
-              falls: null,
-              continueLabel: '自由翱翔',
-              switchLabel: '体验云阶跑酷',
-            });
+            if (ringTrialActive) pendingBeaconWin = true;
+            else { finishBeacons(); return; }
           }
         }
       } else if (d < 22) {
-        promptText = `飞近或按 E 点亮「${b.name}」信标`;
+        promptText = touch ? `可点亮「${b.name}」信标` : `飞近或按 E 点亮「${b.name}」信标`;
       }
     }
   }
 
+  queuedIgnite = false;
+  ignite.classList.toggle('hidden-instant', !promptText);
   // Check if flying low enough over a main island to land & walk!
   landableIsland = glider.getLandableIsland(ISLAND_DEFS);
   btnLandIsland.classList.toggle('hidden-instant', !landableIsland);
   if (landableIsland && !promptText) {
-    promptText = `按 L 降落「${landableIsland.name}」化身仙子漫步`;
+    promptText = touch ? `可降落 · ${landableIsland.name}` : `按 L 降落「${landableIsland.name}」化身仙子漫步`;
   }
 
   let insideIsland = null;
@@ -1420,6 +1700,12 @@ function checkFlightInteractions(dt) {
     compassArrow.style.transform = `rotate(${(-rel * 180) / Math.PI}deg)`;
     compassTarget.textContent = `竞速风环 ${ringTrialIndex + 1}/${interactives.windRings.length}`;
     compassDist.textContent = `${Math.round(p.distanceTo(tr.pos))} m`;
+  } else if (moveTarget) {
+    tmpVec.subVectors(moveTarget, p);
+    const targetYaw = Math.atan2(-tmpVec.x, -tmpVec.z);
+    compassArrow.style.transform = 'rotate(' + ((glider.state.yaw - targetYaw) * 180 / Math.PI) + 'deg)';
+    compassTarget.textContent = destinationName || '自定航点';
+    compassDist.textContent = Math.round(tmpVec.length()) + ' m';
   } else if (nearestUnlit) {
     tmpVec.subVectors(nearestUnlit.worldPos, p);
     const targetYaw = Math.atan2(-tmpVec.x, -tmpVec.z);
@@ -1490,6 +1776,7 @@ function checkStrollInteractions() {
   for (const isl of ISLAND_DEFS) {
     if (Math.hypot(p.x - isl.x, p.z - isl.z) < isl.radius * 1.05) {
       curName = isl.name;
+      lastStrollIsland = isl;
       break;
     }
   }
@@ -1497,7 +1784,7 @@ function checkStrollInteractions() {
 
   // Prompt near parked glider
   if (glider.state.parked && p.distanceTo(glider.state.position) < 6.5) {
-    statusBanner.textContent = '按 L 登上滑翔艇，御风飞向云海';
+    statusBanner.textContent = touch ? '轻点御风起飞，重返云海' : '按 L 登上滑翔艇，御风飞向云海';
     statusBanner.classList.remove('hidden');
   } else {
     statusBanner.classList.add('hidden');
@@ -1546,7 +1833,7 @@ function updateParkourCompass() {
   const nearOrb = Boolean(runner.state.nearGrappleOrb);
   btnGrapple.classList.toggle('hidden-instant', !nearOrb);
   if (nearOrb) {
-    statusBanner.textContent = '按 E 施展「牵星引」飞跃断崖';
+    statusBanner.textContent = touch ? '轻点牵星引飞跃断崖' : '按 E 施展「牵星引」飞跃断崖';
     statusBanner.classList.remove('hidden');
   } else if (runner.state.onBoostStrip) {
     statusBanner.textContent = '疾风流带加速中';
@@ -1556,24 +1843,71 @@ function updateParkourCompass() {
   }
 }
 
+const sight = new THREE.Raycaster();
+const sightDir = new THREE.Vector3();
+const sightHits = [];
+// Move the camera in front of nearby trees and buildings instead of clipping through them.
+function protectStrollView() {
+  sightDir.subVectors(camera.position, smoothLookAt);
+  const distance = sightDir.length();
+  if (distance < 2.5) return;
+  sight.set(smoothLookAt, sightDir.normalize());
+  sight.near = 0.5;
+  sight.far = distance + 0.45;
+  sightHits.length = 0;
+  for (const {def, solid} of world.cameraBlockers) {
+    if (Math.hypot(def.x - smoothLookAt.x, def.z - smoothLookAt.z) < def.radius + distance + 4) {
+      sight.intersectObjects(solid, false, sightHits);
+    }
+  }
+  if (sightHits.length) {
+    const clipped = Math.min(distance, Math.max(2.3, sightHits[0].distance - 0.6));
+    camera.position.copy(smoothLookAt).addScaledVector(sightDir, clipped);
+  }
+}
+
 let minimapTick = 0;
+function updateCooldown(button, seconds) {
+  const waiting = seconds > 0.01;
+  button.classList.toggle('cooling', waiting);
+  const label = waiting ? seconds.toFixed(1) + 's' : '';
+  if (button.dataset.wait !== label) button.dataset.wait = label;
+}
 
-function animate() {
+function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, clock.getDelta());
+  if (document.hidden || state === 'paused' || state === 'victory') return;
+  const gap = lastFrame ? (now - lastFrame) / 1000 : 0;
+  if (state === 'title' && lastFrame && gap < 1 / 25) return;
+  lastFrame = now;
+  const dt = Math.min(0.05, Math.max(0, gap));
+  const timed = Math.min(0.5, Math.max(0, gap));
+  if (state === 'playing') {
+    if (pendingBeaconWin && activeMode === 'flight' && !ringTrialActive) { finishBeacons(); return; }
+    graphics.sample(gap);
+    saveTimer += timed;
+    if (dirty || saveTimer >= 5) saveProgress();
+    if (activeMode === 'flight') updateCooldown(byId('btn-roll'), glider.state.barrelRollCooldown);
+    else updateCooldown(btnDashEl, runner.state.dashCooldown);
+  }
   elapsed += dt;
-
-  // Living sky world always animates (pause gameplay physics cleanly in Photo Mode!)
   const freezeActors = state === 'photo';
   const worldDt = freezeActors ? dt * 0.15 : dt;
   sky.update(dt, elapsed, renderer, camera.position);
   world.update(worldDt, elapsed);
   interactives.update(worldDt, elapsed);
-  parkourCourse.update(freezeActors ? 0 : dt, elapsed);
-
+  if (activeMode === 'parkour' && !freezeActors) {
+    courseTime += dt;
+    parkourCourse.update(dt, courseTime);
+  }
   const curInput = getMergedInput();
 
   if (state === 'title') {
+    // Position the focus beside the title, independent of screen aspect ratio.
+    const offset = innerWidth > innerHeight ? -Math.round(innerWidth * 0.224) : 0;
+    if (!camera.view?.enabled || camera.view.offsetX !== offset || camera.view.fullWidth !== innerWidth || camera.view.fullHeight !== innerHeight) {
+      camera.setViewOffset(innerWidth, innerHeight, offset, 0, innerWidth, innerHeight);
+    }
     if (activeMode === 'parkour') {
       const t = Math.sin(elapsed * 0.22) * 0.5 + 0.5;
       camera.position.set(18 + Math.sin(elapsed * 0.35) * 6, 62 + t * 8, 56 - t * 32);
@@ -1583,20 +1917,20 @@ function animate() {
       camera.position.set(4 + Math.sin(a) * 9.5, 17.5 + Math.sin(elapsed * 0.4) * 1.0, 12 + Math.cos(a) * 9.5);
       camera.lookAt(2, 15.2, 6);
     } else {
-      const a = elapsed * 0.12 + 0.4;
-      const rad = 112;
+      const a = elapsed * 0.067 + 0.36;
+      const rad = 96;
       camera.position.set(Math.cos(a) * rad, 36 + Math.sin(elapsed * 0.25) * 6, Math.sin(a) * rad);
-      camera.lookAt(0, 18, 0);
-      glider.root.position.set(Math.cos(a + 0.5) * 52, 28 + Math.sin(elapsed * 0.9) * 2.5, Math.sin(a + 0.5) * 52);
+      camera.lookAt(0, 14, 0);
+      glider.root.position.set(Math.cos(a - 0.11) * 67, 30 + Math.sin(elapsed * 0.9) * 1.7, Math.sin(a - 0.11) * 67);
       glider.body.rotation.order = 'YXZ';
-      glider.body.rotation.set(0.03, Math.PI - (a + 0.5), 0.22);
+      glider.body.rotation.set(0.04, Math.PI / 2 - a - 0.45, 0.28);
       glider.animateIdle(dt, elapsed);
     }
   } else if (activeMode === 'flight') {
     if (state === 'playing') {
-      playTime += dt;
+      if (beaconsLit < world.beacons.length) playTime += timed;
       if (ringTrialActive) {
-        ringTrialTime += dt;
+        ringTrialTime += timed;
         hudTimer.textContent = formatTime(ringTrialTime, true);
       }
     }
@@ -1628,7 +1962,11 @@ function animate() {
           else if (rel < -0.08) flightInput.right = true;
           if (dy > 2.2) flightInput.climb = true;
           else if (dy < -2.2) flightInput.descend = true;
-          flightInput.forward = true;
+          // Reduce turn radius on sharp approaches and allow time to gain altitude.
+          const linedUp = Math.abs(rel) < 0.5;
+          const approach = Math.min(distH, Math.max(0, distH - Math.abs(dy) * 0.95));
+          flightInput.forward = linedUp && approach > 36;
+          flightInput.back = !linedUp || approach < 16;
         }
       }
 
@@ -1676,10 +2014,11 @@ function animate() {
     if (btnClimbEl) btnClimbEl.classList.toggle('active', curInput.climb);
     if (btnDescendEl) btnDescendEl.classList.toggle('active', curInput.descend);
   } else {
+    if (state === 'playing' && activeMode === 'stroll' && beaconsLit < world.beacons.length) playTime += timed;
     // Active Parkour OR Island Stroll Mode
     const isParkour = activeMode === 'parkour';
     if (state === 'playing' && isParkour) {
-      parkourTime += dt;
+      parkourTime += timed;
       hudTimer.textContent = formatTime(parkourTime, true);
     }
 
@@ -1720,6 +2059,7 @@ function animate() {
     smoothCamPos.lerp(desiredCamPos, Math.min(1, dt * 8.8));
     smoothLookAt.lerp(lookTarget, Math.min(1, dt * 11.5));
     camera.position.copy(smoothCamPos);
+    if (!isParkour) protectStrollView();
     camera.lookAt(smoothLookAt);
 
     const dashing = runner.state.dashTimer > 0 || runner.state.onBoostStrip;
@@ -1759,14 +2099,16 @@ function animate() {
     drawRadarMinimap();
   }
 
-  if (bloomEnabled) {
-    composer.render();
-  } else {
-    renderer.render(scene, camera);
-  }
+  graphics.render();
 }
 
 refreshRecordsUI();
-selectTitleMode('flight');
+syncQuality();
+sound.setMuted(preferences.muted === true);
+muteLabel.textContent = sound.isMuted() ? '已静音' : '音效开';
+if (Number.isInteger(preferences.sky)) timeLabel.textContent = sky.setTimePreset(preferences.sky, true).label;
+if (Number.isInteger(preferences.weather)) weatherLabel.textContent = sky.setWeatherPreset(preferences.weather).label;
+selectTitleMode(saved?.mode || 'flight');
 updateObjectiveHUD();
-animate();
+animate(performance.now());
+byId('loading').remove();

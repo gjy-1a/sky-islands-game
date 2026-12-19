@@ -8,6 +8,7 @@
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
+    <div id="loading"><b>云端群岛</b><span>正在唤醒七座浮岛</span><i></i></div>
 
     <!-- Atmospheric speed / dash edge glow -->
     <div id="speed-vignette"></div>
@@ -15,22 +16,22 @@
     <!-- Title / Start Overlay (live 3D diorama plays behind it) -->
     <div id="start-overlay" class="overlay visible">
       <div class="title-card">
-        <div class="eyebrow">3D 浮空群岛 · 三栖沉浸世界</div>
-        <h1 class="game-title">云端群岛 · 云翼</h1>
+        <div class="eyebrow"><svg viewBox="0 0 62 24" width="62" height="24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m1 6 21 3 9 12 9-12 21-3-22 8-8 7-8-7ZM12 2l14 4 5 9 5-9 14-4"/><circle cx="31" cy="4" r="2" fill="currentColor"/></svg> SKYWARD ISLES</div>
+        <h1 class="game-title">云端群岛 <em>云翼</em></h1>
         <p id="start-subtitle" class="subtitle">乘风穿越云海，点亮七座古老浮岛的风之信标，亦可随时降落漫步</p>
 
         <!-- 3-Way Free Mode Selector -->
         <div class="mode-selector three-cols" role="tablist" aria-label="选择游戏模式">
           <button id="mode-flight-btn" class="mode-option active" type="button" data-mode="flight">
-            <span class="mode-name">自由飞行</span>
+            <svg viewBox="0 0 24 24" class="mode-mark" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M2 12 22 4l-6 16-4-6-6 2 2-4ZM12 14 22 4"/></svg><span class="mode-name">自由飞行</span>
             <span class="mode-desc">滑翔探索 · 穿环赛</span>
           </button>
           <button id="mode-parkour-btn" class="mode-option" type="button" data-mode="parkour">
-            <span class="mode-name">云阶跑酷</span>
+            <svg viewBox="0 0 24 24" class="mode-mark" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="m3 20 5-7 5 1 2-5 6 1M5 6l6-2 3 5-4 4m1 0 5 4-1 5"/><circle cx="16" cy="4" r="1.7"/></svg><span class="mode-name">云阶跑酷</span>
             <span class="mode-desc">流霞冲刺 · 牵星引</span>
           </button>
           <button id="mode-stroll-btn" class="mode-option" type="button" data-mode="stroll">
-            <span class="mode-name">浮岛漫步</span>
+            <svg viewBox="0 0 24 24" class="mode-mark" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M12 20C6 16 6 11 12 4c6 7 6 12 0 16Zm0 0C6 20 3 16 2 10l6 2m4 8c6 0 9-4 10-10l-6 2"/></svg><span class="mode-name">浮岛漫步</span>
             <span class="mode-desc">仙子踏青 · 觅灵莲</span>
           </button>
         </div>
@@ -44,6 +45,7 @@
           <span id="rec-ach">成就 0 / 6</span>
         </div>
 
+        <p id="journey-note"></p>
         <button id="start-btn" class="primary-btn" type="button">开始飞行</button>
         <div id="start-legend" class="key-legend">
           <span><kbd>WASD</kbd> 转向加速</span>
@@ -98,31 +100,7 @@
           </div>
         </div>
 
-        <div class="tool-buttons">
-          <button id="btn-ring-trial" class="icon-btn accent-outline" title="开启/取消 8 环空中竞速挑战" type="button">
-            <span id="ring-trial-label">穿环赛</span>
-          </button>
-          <button id="btn-click-move" class="icon-btn" title="开启/关闭点击移动 (G)" type="button">
-            <span id="click-move-label">点地走: 关</span>
-          </button>
-          <button id="btn-time" class="icon-btn" title="切换天色 (T)" type="button">
-            <span id="time-label">晨曦</span>
-          </button>
-          <button id="btn-weather" class="icon-btn" title="切换动态天气 (Y)" type="button">
-            <span id="weather-label">晴空光束</span>
-          </button>
-          <button id="btn-bloom" class="icon-btn toggle-on" title="切换 HDR 辉光画质 (B)" type="button">
-            <span id="bloom-label">辉光: 开</span>
-          </button>
-          <button id="btn-photo" class="icon-btn" title="电影拍照模式 (P)" type="button">拍照</button>
-          <button id="btn-cam" class="icon-btn" title="切换视角 (C)" type="button">
-            <span id="cam-label">跟随</span>
-          </button>
-          <button id="btn-mute" class="icon-btn" title="静音/开启音效 (M)" type="button">
-            <span id="mute-label">音效开</span>
-          </button>
-          <button id="btn-help" class="icon-btn" title="操作与成就说明 (H)" type="button">?</button>
-        </div>
+        <button id="pause-btn" type="button" aria-label="暂停与设置"><svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg></button>
       </div>
 
       <!-- Achievement Unlock Banner -->
@@ -154,6 +132,7 @@
         <div id="touch-knob" class="touch-knob"></div>
       </div>
 
+      <button id="atlas-btn" type="button">图鉴</button>
       <!-- Bottom Center: Compass + Energy Indicator -->
       <div class="hud-bottom">
         <div class="compass-bar">
@@ -179,9 +158,11 @@
           <span class="alt-icon">✦</span>
           <span>降落漫步</span>
         </button>
+        <button id="btn-ignite" class="alt-btn gold-action hidden-instant" type="button">点亮</button>
+        <button id="btn-boost" class="alt-btn" type="button" aria-label="按住加速"><span class="alt-icon">»</span><span>加速</span></button>
         <button id="btn-roll" class="alt-btn" type="button" title="旋风翻滚吸晶加速 (X)">
           <span class="alt-icon">⟳</span>
-          <span>旋风翻滚</span>
+          <span>翻滚</span>
         </button>
         <button id="btn-climb" class="alt-btn" type="button" title="按住爬升 (Space / F)">
           <span class="alt-icon">▲</span>
@@ -217,8 +198,52 @@
         </button>
       </div>
 
+      <div id="stick-rest" aria-hidden="true"><i></i></div>
+    </div>
+    <section id="pause-panel" class="overlay hidden-instant" role="dialog" aria-modal="true" aria-label="暂停菜单">
+      <div class="pause-card">
+        <header><div><span class="section-tag">SKYWARD ISLES</span><h2 id="pause-title">旅途暂停</h2></div>
+          <button id="resume-btn" class="primary-btn compact-btn" type="button">继续游戏</button>
+        </header>
+        <nav id="tabs" aria-label="暂停菜单">
+          <button data-page="settings">游戏设置</button><button data-page="atlas">群岛图鉴</button><button data-page="guide" id="btn-help">操作与成就</button>
+        </nav>
+        <div class="page-body">
+          <div id="settings" class="page">
+        <div class="tool-buttons">
+          <button id="btn-ring-trial" class="icon-btn accent-outline" title="开启/取消 8 环空中竞速挑战" type="button">
+            <span id="ring-trial-label">穿环赛</span>
+          </button>
+          <button id="btn-click-move" class="icon-btn" title="开启/关闭点击移动 (G)" type="button">
+            <span id="click-move-label">点地走: 关</span>
+          </button>
+          <button id="btn-time" class="icon-btn" title="切换天色 (T)" type="button">
+            <span id="time-label">晨曦</span>
+          </button>
+          <button id="btn-weather" class="icon-btn" title="切换动态天气 (Y)" type="button">
+            <span id="weather-label">晴空光束</span>
+          </button>
+          <button id="btn-bloom" class="icon-btn toggle-on" title="切换 HDR 辉光画质 (B)" type="button">
+            <span id="bloom-label">辉光: 开</span>
+          </button>
+          <button id="btn-photo" class="icon-btn" title="电影拍照模式 (P)" type="button">拍照</button>
+          <button id="btn-cam" class="icon-btn" title="切换视角 (C)" type="button">
+            <span id="cam-label">跟随</span>
+          </button>
+          <button id="btn-mute" class="icon-btn" title="静音/开启音效 (M)" type="button">
+            <span id="mute-label">音效开</span>
+          </button>
+          <button id="btn-quality" class="icon-btn" type="button">画质 · 均衡</button>
+        </div>
+
+            <div class="pause-actions"><button id="home-btn" type="button">返回标题</button><button id="new-run" type="button">重开当前模式</button></div>
+            <p id="save-tip"></p>
+          </div>
+          <div class="page" id="atlas"><p id="atlas-intro"></p><div id="island-list"></div></div>
+          <div class="page" id="guide">
       <!-- Collapsible Key Help & Achievements Popover -->
-      <div id="help-popover" class="help-popover hidden">
+      <div id="help-popover" class="help-popover">
+        <div id="touch-guide"></div>
         <div id="help-flight-body">
           <div class="help-title">自由飞行 · 操作说明</div>
           <div class="help-row"><kbd>WASD</kbd> / <kbd>方向键</kbd><span>推力加速 / 盘旋转向</span></div>
@@ -240,18 +265,22 @@
         <div class="help-row"><kbd>G</kbd> · <kbd>T</kbd> · <kbd>Y</kbd> · <kbd>P</kbd><span>点地走 / 天色 / 天气 / 拍照模式</span></div>
         <div id="ach-list" class="ach-list"></div>
       </div>
-    </div>
 
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="fallback" hidden><strong>云端群岛 · 云翼</strong><p id="fallback-message"></p><button type="button" onclick="location.reload()">重新载入</button></section>
     <!-- Cinema Photo Mode Bar (clean unobstructed view + 1-click screenshot!) -->
     <div id="photo-bar" class="photo-bar hidden">
       <div class="photo-letterbox top"></div>
       <div class="photo-letterbox bottom"></div>
       <div class="photo-controls">
-        <span class="photo-badge">电影拍照模式 · 拖拽旋转 / 滚轮缩放</span>
+        <span class="photo-badge">拖动旋转 · 双指或滚轮缩放</span>
         <button id="photo-time-btn" class="icon-btn" type="button">切换天色</button>
         <button id="photo-weather-btn" class="icon-btn" type="button">切换天气</button>
         <button id="photo-snap-btn" class="primary-btn compact-btn" type="button">保存截图</button>
-        <button id="photo-exit-btn" class="secondary-btn compact-btn" type="button">退出 (P)</button>
+        <button id="photo-exit-btn" class="secondary-btn compact-btn" type="button">退出</button>
       </div>
     </div>
 
@@ -286,6 +315,18 @@
       </div>
     </div>
 
+    <script>
+      function showGameError(msg) {
+        document.getElementById('fallback-message').textContent = msg;
+        document.getElementById('fallback').hidden = false;
+      }
+      window.addEventListener('error', function () {
+        if (document.getElementById('loading')) showGameError('场景载入失败，请重试或更新 Android 系统 WebView。');
+      });
+      setTimeout(function () {
+        if (document.getElementById('loading')) showGameError('请检查系统 WebView 是否支持 WebGL 2，再重新载入。');
+      }, 30000);
+    </script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

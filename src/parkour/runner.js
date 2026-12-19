@@ -705,6 +705,8 @@ export function createRunner(scene, textures) {
 
   function resetToCheckpoint(pos = state.respawnPos) {
     state.position.copy(pos);
+    state.queuedJump = state.queuedDash = state.queuedGrapple = state.lastJumpPressed = false;
+    state.nearGrappleOrb = null;
     state.velocity.set(0, 0, 0);
     state.grounded = false;
     state.jumpsLeft = 2;
@@ -826,8 +828,8 @@ export function createRunner(scene, textures) {
       }
 
       // Camera-relative horizontal movement
-      const fInput = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
-      const rInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+      const fInput = Number(input.forward) - Number(input.back);
+      const rInput = Number(input.right) - Number(input.left);
       const fwdX = -Math.sin(camYaw);
       const fwdZ = -Math.cos(camYaw);
       const rightX = Math.cos(camYaw);
@@ -897,7 +899,7 @@ export function createRunner(scene, textures) {
         state.velocity.z = state.dashDir.z * 24.5;
         state.velocity.y = Math.max(0, state.velocity.y * 0.25);
       } else {
-        const baseSpeed = state.onBoostStrip ? 19.5 : input.boost ? 14.5 : 10.6;
+        const baseSpeed = (state.onBoostStrip ? 19.5 : input.boost ? 14.5 : 10.6) * Math.min(1, wishLen);
         const accel = state.grounded ? 14.0 : 8.5;
         state.velocity.x += (wishX * baseSpeed - state.velocity.x) * Math.min(1, dt * accel);
         state.velocity.z += (wishZ * baseSpeed - state.velocity.z) * Math.min(1, dt * accel);
@@ -1125,8 +1127,10 @@ export function createRunner(scene, textures) {
             cp.orbMat.color.set('#fff1c2');
             cp.orbMat.emissive.set('#ffaa33');
             cp.orbMat.emissiveIntensity = 1.65;
-            state.respawnPos.copy(cp.pos).add(new THREE.Vector3(0, 0.8, 0));
-            state.checkpointIndex = Math.max(state.checkpointIndex, cp.index);
+            if (cp.index >= state.checkpointIndex) {
+              state.respawnPos.copy(cp.pos).add(new THREE.Vector3(0, 0.8, 0));
+              state.checkpointIndex = cp.index;
+            }
             sound.playCheckpoint();
             if (onEvent) onEvent('checkpoint', cp);
           }

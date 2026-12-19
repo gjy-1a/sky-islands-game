@@ -426,7 +426,7 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
       if (state.barrelRollCooldown > 0) state.barrelRollCooldown = Math.max(0, state.barrelRollCooldown - dt);
       if (state.magnetTimer > 0) state.magnetTimer = Math.max(0, state.magnetTimer - dt);
 
-      const turnInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+      const turnInput = Number(input.left || 0) - Number(input.right || 0);
       const yawRate = 1.85;
       state.yaw += turnInput * yawRate * dt;
 
@@ -442,7 +442,7 @@ export function createGlider(scene, textures, sampleIslandTopHeight) {
         extraRoll = eased * Math.PI * 2 * state.barrelRollDir;
       }
 
-      const throttle = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
+      const throttle = Number(input.forward || 0) - Number(input.back || 0);
       let isBoosting = false;
       if (input.boost && state.energy > 4) {
         isBoosting = true;

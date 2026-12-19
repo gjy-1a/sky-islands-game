@@ -490,7 +490,7 @@ export function createParkourCourse(scene, textures) {
 
   scene.add(root);
 
-  function resetCourse() {
+  function resetCourse(checkpoint = 0) {
     for (const p of platforms) {
       p.crumbleState = 'solid';
       p.crumbleTimer = 0;
@@ -505,7 +505,7 @@ export function createParkourCourse(scene, textures) {
       }
     }
     for (const cp of checkpoints) {
-      cp.activated = cp.index === 0;
+      cp.activated = cp.index <= checkpoint;
       cp.orbMat.color.set(cp.activated ? '#fff1c2' : '#9db6c4');
       cp.orbMat.emissive.set(cp.activated ? '#ffaa33' : '#2c5b75');
       cp.orbMat.emissiveIntensity = cp.activated ? 1.65 : 0.55;
