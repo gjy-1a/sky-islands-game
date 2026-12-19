@@ -1,0 +1,524 @@
+import * as THREE from 'three';
+
+// Handcrafted Sky Parkour Course: "天穹试炼" (Sky Trials)
+// Floats gracefully above the sunlit floating islands archipelago so every jump has a cinematic backdrop.
+
+export function createParkourCourse(scene, textures) {
+  const root = new THREE.Group();
+  root.visible = false;
+
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: '#e6dfd0',
+    map: textures.stoneMap,
+    normalMap: textures.stoneNormal,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 0.85,
+  });
+  const crumbleMatBase = new THREE.MeshStandardMaterial({
+    color: '#c9a67a',
+    map: textures.stoneMap,
+    normalMap: textures.stoneNormal,
+    roughness: 0.9,
+    emissive: '#381e06',
+    emissiveIntensity: 0.08,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: '#9c663c',
+    map: textures.woodMap,
+    normalMap: textures.woodNormal,
+    roughness: 0.78,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#dfb056',
+    roughness: 0.3,
+    metalness: 0.84,
+  });
+  const mossTrimMat = new THREE.MeshStandardMaterial({
+    color: '#4f8545',
+    roughness: 0.92,
+  });
+  const bouncePadMat = new THREE.MeshStandardMaterial({
+    color: '#5feaff',
+    emissive: '#17b5d4',
+    emissiveIntensity: 1.0,
+    roughness: 0.2,
+    metalness: 0.35,
+  });
+  const hazardStoneMat = new THREE.MeshStandardMaterial({
+    color: '#b84b39',
+    roughness: 0.52,
+    metalness: 0.28,
+    emissive: '#4d140c',
+    emissiveIntensity: 0.25,
+  });
+
+  const platforms = []; // Axis-aligned boxes with optional motion/crumble/bounce
+  const sweepers = []; // Rotating horizontal sweeping bars
+  const pendulums = []; // Swinging suspended stone blocks
+  const checkpoints = []; // Checkpoint archway triggers
+  const crystals = []; // Collectible wind crystals along jump arcs
+
+  function addPlatform({
+    x, y, z, w, h = 1.4, d,
+    type = 'stone', // 'stone' | 'stair' | 'moving' | 'crumble' | 'bounce' | 'checkpoint' | 'goal'
+    moveAxis = null, moveAmp = 0, moveSpeed = 1.0, movePhase = 0,
+    bouncePower = 24,
+    checkpointIndex = -1,
+    hasUnderside = false,
+  }) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+
+    const mat =
+      type === 'crumble' ? crumbleMatBase.clone() :
+      type === 'moving' ? woodMat :
+      stoneMat;
+
+    const topBlock = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    topBlock.castShadow = true;
+    topBlock.receiveShadow = true;
+    g.add(topBlock);
+
+    // Architectural brass trim strip around stone & checkpoint platforms
+    if (type !== 'moving') {
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.22, d + 0.16), type === 'crumble' ? hazardStoneMat : brassMat);
+      trim.position.y = h * 0.5 - 0.18;
+      g.add(trim);
+    } else {
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.24, d + 0.18), brassMat);
+      rim.position.y = 0;
+      g.add(rim);
+    }
+
+    // Natural floating rock underside cone on major platforms & stairs
+    if (hasUnderside) {
+      const coneR = Math.min(w, d) * 0.45;
+      const coneH = Math.min(8.5, Math.max(2.6, Math.min(w, d) * 0.72));
+      const under = new THREE.Mesh(
+        new THREE.ConeGeometry(coneR, coneH, 6),
+        new THREE.MeshStandardMaterial({ color: '#6b645c', roughness: 0.94, flatShading: true })
+      );
+      under.rotation.x = Math.PI;
+      under.position.y = -h * 0.5 - coneH * 0.5 + 0.15;
+      g.add(under);
+
+      // Natural clustered low shrubs on wide terraces
+      if (w >= 6 && d >= 6) {
+        const makeShrub = (ox, oz, s) => {
+          const sg = new THREE.Group();
+          sg.position.set(ox, h * 0.5 + 0.18, oz);
+          const p1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45 * s, 1), mossTrimMat);
+          const p2 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36 * s, 1), mossTrimMat);
+          p2.position.set(0.3 * s, -0.05 * s, 0.22 * s);
+          const p3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32 * s, 1), mossTrimMat);
+          p3.position.set(-0.26 * s, -0.08 * s, -0.18 * s);
+          sg.add(p1, p2, p3);
+          return sg;
+        };
+        g.add(makeShrub(w * 0.38, -d * 0.36, 1.0));
+        g.add(makeShrub(-w * 0.36, d * 0.34, 0.78));
+      }
+    }
+
+    // Special glowing spring pad ring
+    let padRing = null;
+    if (type === 'bounce') {
+      padRing = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(w, d) * 0.38, Math.min(w, d) * 0.42, 0.26, 20), bouncePadMat);
+      padRing.position.y = h * 0.5 + 0.14;
+      g.add(padRing);
+      const glow = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: textures.glowSprite,
+          color: '#7ef6ff',
+          transparent: true,
+          opacity: 0.58,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      glow.scale.set(5.5, 5.5, 1);
+      glow.position.y = h * 0.5 + 1.0;
+      g.add(glow);
+    }
+
+    // Open twin-pillar shrine gate (NO low crossbar to block the trailing camera sightline!)
+    if (type === 'checkpoint') {
+      const pillarH = 4.6;
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(0.68, pillarH, 0.68), stoneMat);
+      pL.position.set(-w * 0.44, h * 0.5 + pillarH * 0.5, 0);
+      pL.castShadow = true;
+      const pR = pL.clone();
+      pR.position.x = w * 0.44;
+      g.add(pL, pR);
+
+      const capL = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.44, 0.42, 6), brassMat);
+      capL.position.set(-w * 0.44, h * 0.5 + pillarH + 0.2, 0);
+      const capR = capL.clone();
+      capR.position.x = w * 0.44;
+      g.add(capL, capR);
+
+      const orbMat = new THREE.MeshStandardMaterial({
+        color: '#9db6c4',
+        emissive: '#2c5b75',
+        emissiveIntensity: 0.6,
+        roughness: 0.2,
+      });
+      // Elevated glowing floating spirit beacon crystal perched atop the left pillar, clear of camera path
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), orbMat);
+      orb.position.set(-w * 0.44, h * 0.5 + pillarH + 1.05, 0);
+      g.add(orb);
+      const orbMirror = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), orbMat);
+      orbMirror.position.set(w * 0.44, h * 0.5 + pillarH + 0.95, 0);
+      g.add(orbMirror);
+
+      checkpoints.push({
+        index: checkpointIndex,
+        pos: new THREE.Vector3(x, y + h * 0.5 + 0.05, z),
+        orb,
+        orbMat,
+        activated: checkpointIndex === 0,
+      });
+      if (checkpointIndex === 0) {
+        orbMat.color.set('#fff1c2');
+        orbMat.emissive.set('#ffaa33');
+        orbMat.emissiveIntensity = 1.65;
+      }
+    }
+
+    // Grand Goal Summit Archway ("天穹祭坛")
+    if (type === 'goal') {
+      const archR = 4.6;
+      const colL = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 8.2, 10), stoneMat);
+      colL.position.set(-archR, h * 0.5 + 4.1, -1.5);
+      colL.castShadow = true;
+      const colR = colL.clone();
+      colR.position.x = archR;
+      g.add(colL, colR);
+
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(archR, 0.55, 10, 28, Math.PI), brassMat);
+      arch.position.set(0, h * 0.5 + 8.1, -1.5);
+      g.add(arch);
+
+      const goalHalo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: textures.glowSprite,
+          color: '#ffdf88',
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      goalHalo.scale.set(11, 11, 1);
+      goalHalo.position.set(0, h * 0.5 + 5.2, -1.5);
+      g.add(goalHalo);
+
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.0, 3.0, 140, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: '#ffe08a',
+          transparent: true,
+          opacity: 0.2,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      beam.position.set(0, h * 0.5 + 72, -1.5);
+      g.add(beam);
+    }
+
+    root.add(g);
+
+    const plat = {
+      group: g,
+      topBlock,
+      mat,
+      type,
+      baseX: x, baseY: y, baseZ: z,
+      x, y, z,
+      dx: 0, dy: 0, dz: 0,
+      w, h, d,
+      moveAxis, moveAmp, moveSpeed, movePhase,
+      bouncePower,
+      padRing,
+      // Check land threshold cleanly using pre-collision check in runner
+      crumbleState: 'solid', // 'solid' | 'shaking' | 'fallen'
+      crumbleTimer: 0,
+      solid: true,
+    };
+    platforms.push(plat);
+    return plat;
+  }
+
+  function addSweeper({ x, y, z, armLength = 5.4, speed = 1.65, phase = 0 }) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.8, 10), brassMat);
+    g.add(hub);
+
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, armLength * 2, 10), hazardStoneMat);
+    bar.rotation.z = Math.PI / 2;
+    bar.position.y = 0.2;
+    bar.castShadow = true;
+    g.add(bar);
+
+    const capL = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), brassMat);
+    capL.position.set(-armLength, 0.2, 0);
+    const capR = capL.clone();
+    capR.position.x = armLength;
+    g.add(capL, capR);
+
+    g.rotation.y = phase;
+    root.add(g);
+    sweepers.push({ group: g, x, y: y + 0.2, z, armLength, speed, angle: phase });
+  }
+
+  function addPendulum({ x, pivotY, z, chainLen = 8.0, maxAngle = 0.68, speed = 1.6, phase = 0, blockW = 2.6 }) {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, pivotY, z);
+
+    const crossbar = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.5, 1.2), brassMat);
+    pivot.add(crossbar);
+
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, chainLen, 6), brassMat);
+    rope.position.y = -chainLen * 0.5;
+    pivot.add(rope);
+
+    const hammer = new THREE.Mesh(new THREE.BoxGeometry(blockW, 2.2, 1.8), hazardStoneMat);
+    hammer.position.y = -chainLen;
+    hammer.castShadow = true;
+    pivot.add(hammer);
+
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(blockW + 0.14, 0.28, 1.92), brassMat);
+    trim.position.y = -chainLen;
+    pivot.add(trim);
+
+    root.add(pivot);
+    pendulums.push({ pivot, x, pivotY, z, chainLen, maxAngle, speed, phase, angle: 0, blockW, blockH: 2.2, blockD: 1.8 });
+  }
+
+  const crystalGeo = new THREE.OctahedronGeometry(0.65, 0);
+  crystalGeo.scale(0.85, 1.35, 0.85);
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: '#6bf0ff',
+    emissive: '#1fa3bf',
+    emissiveIntensity: 0.95,
+    roughness: 0.12,
+    metalness: 0.35,
+  });
+
+  function addCrystal(x, y, z, idx) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    const mesh = new THREE.Mesh(crystalGeo, crystalMat);
+    g.add(mesh);
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: textures.glowSprite,
+        color: '#88f4ff',
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    halo.scale.set(3.2, 3.2, 1);
+    g.add(halo);
+    root.add(g);
+    crystals.push({ group: g, mesh, baseY: y, phase: idx * 0.6, collected: false, pos: new THREE.Vector3(x, y, z) });
+  }
+
+  // ===== HANDCRAFTED 5-STAGE SKY PARKOUR LAYOUT =====
+  // Floating above the archipelago starting at (0, 42, 48) progressing generally toward -Z & climbing skyward
+
+  // Stage 1: Floating Sky Stairs ("云阶初登")
+  addPlatform({ x: 0, y: 42, z: 48, w: 10, d: 10, type: 'checkpoint', checkpointIndex: 0, hasUnderside: true });
+  // Rising curved stone staircase
+  const stairs1 = [
+    [0, 43.2, 40.5, 4.6, 3.6],
+    [0, 44.6, 35.0, 4.4, 3.6],
+    [2.4, 46.1, 29.6, 4.2, 3.4],
+    [4.6, 47.6, 24.4, 4.0, 3.4],
+    [3.0, 49.1, 19.0, 4.0, 3.4],
+    [0, 50.6, 13.6, 4.4, 3.6],
+  ];
+  stairs1.forEach(([sx, sy, sz, sw, sd], i) => {
+    addPlatform({ x: sx, y: sy, z: sz, w: sw, d: sd, type: 'stair', hasUnderside: i % 2 === 0 });
+    if (i === 1 || i === 3 || i === 5) addCrystal(sx, sy + 2.4, sz, i);
+  });
+
+  // Wide landing + Spinning Sweeper Beam!
+  addPlatform({ x: 0, y: 51.4, z: 4.5, w: 9.5, d: 9.5, type: 'stone', hasUnderside: true });
+  addSweeper({ x: 0, y: 52.8, z: 4.5, armLength: 4.6, speed: 1.55, phase: 0 });
+  addCrystal(0, 54.4, 4.5, 6);
+
+  // Stage 2: Moving Shuttles & Crumbling Flags ("浮舟断石")
+  addPlatform({ x: 0, y: 52.0, z: -6.0, w: 8.5, d: 8.0, type: 'checkpoint', checkpointIndex: 1, hasUnderside: true });
+  addPlatform({ x: 0, y: 52.6, z: -15.0, w: 4.6, d: 4.2, type: 'moving', moveAxis: 'x', moveAmp: 5.2, moveSpeed: 1.15, movePhase: 0 });
+  addCrystal(0, 55.2, -15.0, 7);
+  addPlatform({ x: 0, y: 53.8, z: -24.0, w: 4.4, d: 4.2, type: 'moving', moveAxis: 'x', moveAmp: 5.5, moveSpeed: 1.32, movePhase: Math.PI });
+  addPlatform({ x: 0, y: 54.8, z: -32.8, w: 4.4, d: 4.0, type: 'crumble' });
+  addCrystal(0, 57.2, -32.8, 8);
+  addPlatform({ x: -3.2, y: 56.0, z: -39.6, w: 4.0, d: 3.8, type: 'crumble' });
+  addPlatform({ x: 1.8, y: 57.2, z: -46.2, w: 4.0, d: 3.8, type: 'crumble' });
+  addCrystal(1.8, 59.8, -46.2, 9);
+
+  // Stage 3: Spring Wind Pads & Sky Leap ("风垫跃迁")
+  addPlatform({ x: 0, y: 57.8, z: -55.0, w: 8.8, d: 8.0, type: 'checkpoint', checkpointIndex: 2, hasUnderside: true });
+  addPlatform({ x: 0, y: 58.2, z: -63.0, w: 5.4, d: 5.4, type: 'bounce', bouncePower: 34.5, hasUnderside: true });
+  addCrystal(0, 67.0, -66.8, 10);
+  addCrystal(0, 71.5, -70.6, 11);
+  // Elevated landing deck reached by wind pad!
+  addPlatform({ x: 0, y: 69.5, z: -75.2, w: 9.2, d: 8.6, type: 'stone', hasUnderside: true });
+  addSweeper({ x: 0, y: 70.9, z: -75.2, armLength: 4.4, speed: -1.9, phase: 0.5 });
+
+  // Spiral upward stairs around open air
+  const spiral = [
+    [-6.5, 70.8, -83.5],
+    [-10.2, 72.4, -90.0],
+    [-7.2, 74.0, -96.5],
+    [-1.2, 75.6, -100.5],
+    [5.6, 77.2, -100.5],
+  ];
+  spiral.forEach(([sx, sy, sz], i) => {
+    addPlatform({ x: sx, y: sy, z: sz, w: 4.2, d: 4.0, type: 'stair', hasUnderside: i % 2 === 0 });
+    if (i === 1 || i === 3) addCrystal(sx, sy + 2.4, sz, 12 + i);
+  });
+
+  // Stage 4: Pendulum Causeway ("天钟悬桥")
+  addPlatform({ x: 11.5, y: 78.2, z: -93.0, w: 8.5, d: 8.5, type: 'checkpoint', checkpointIndex: 3, hasUnderside: true });
+  // Long stone bridge guarded by 2 swinging stone pendulums
+  addPlatform({ x: 11.5, y: 78.2, z: -112.0, w: 5.4, d: 28.0, type: 'stone', hasUnderside: true });
+  addPendulum({ x: 11.5, pivotY: 88.2, z: -105.0, chainLen: 7.4, maxAngle: 0.65, speed: 1.55, phase: 0 });
+  addCrystal(11.5, 81.2, -112.0, 14);
+  addPendulum({ x: 11.5, pivotY: 88.2, z: -119.0, chainLen: 7.4, maxAngle: 0.65, speed: 1.75, phase: Math.PI });
+  addCrystal(11.5, 81.2, -124.5, 15);
+
+  // Stage 5: Final Ascent — Crumble + Moving + Double Sweeper + Spring Pad to Summit ("星穹之巅")
+  addPlatform({ x: 11.5, y: 79.0, z: -131.5, w: 8.5, d: 8.0, type: 'checkpoint', checkpointIndex: 4, hasUnderside: true });
+  addPlatform({ x: 11.5, y: 80.2, z: -139.8, w: 4.0, d: 3.8, type: 'crumble' });
+  addPlatform({ x: 11.5, y: 81.6, z: -147.8, w: 4.6, d: 4.2, type: 'moving', moveAxis: 'y', moveAmp: 2.6, moveSpeed: 1.35, movePhase: 0 });
+  addCrystal(11.5, 86.2, -147.8, 16);
+  addPlatform({ x: 11.5, y: 83.2, z: -156.0, w: 5.2, d: 5.2, type: 'bounce', bouncePower: 35.5, hasUnderside: true });
+  addCrystal(11.5, 93.0, -161.2, 17);
+  // Stepping stone right in front of Goal
+  addPlatform({ x: 11.5, y: 94.5, z: -167.5, w: 6.4, d: 5.6, type: 'stone', hasUnderside: true });
+  // Final Grand Summit Goal Platform!
+  const goalPlat = addPlatform({ x: 11.5, y: 95.4, z: -181.0, w: 13.0, d: 12.0, type: 'goal', hasUnderside: true });
+  const goalPos = new THREE.Vector3(goalPlat.x, goalPlat.y + goalPlat.h * 0.5 + 1.5, goalPlat.z - 1.5);
+
+  scene.add(root);
+
+  function resetCourse() {
+    for (const p of platforms) {
+      p.crumbleState = 'solid';
+      p.crumbleTimer = 0;
+      p.solid = true;
+      p.group.visible = true;
+      p.group.position.set(p.baseX, p.baseY, p.baseZ);
+      p.x = p.baseX; p.y = p.baseY; p.z = p.baseZ;
+      p.dx = 0; p.dy = 0; p.dz = 0;
+      if (p.type === 'crumble') {
+        p.mat.emissive.set('#381e06');
+        p.mat.emissiveIntensity = 0.08;
+      }
+    }
+    for (const cp of checkpoints) {
+      cp.activated = cp.index === 0;
+      cp.orbMat.color.set(cp.activated ? '#fff1c2' : '#9db6c4');
+      cp.orbMat.emissive.set(cp.activated ? '#ffaa33' : '#2c5b75');
+      cp.orbMat.emissiveIntensity = cp.activated ? 1.65 : 0.55;
+    }
+    for (const c of crystals) {
+      c.collected = false;
+      c.group.visible = true;
+    }
+  }
+
+  return {
+    root,
+    platforms,
+    sweepers,
+    pendulums,
+    checkpoints,
+    crystals,
+    goalPos,
+    totalCheckpoints: checkpoints.length,
+    totalCrystals: crystals.length,
+    setVisible(v) {
+      root.visible = v;
+    },
+    reset: resetCourse,
+    update(dt, elapsed) {
+      if (!root.visible) return;
+
+      for (const p of platforms) {
+        const prevX = p.x, prevY = p.y, prevZ = p.z;
+
+        if (p.type === 'moving' && p.moveAxis) {
+          const offset = Math.sin(elapsed * p.moveSpeed + p.movePhase) * p.moveAmp;
+          p.x = p.baseX + (p.moveAxis === 'x' ? offset : 0);
+          p.y = p.baseY + (p.moveAxis === 'y' ? offset : 0);
+          p.z = p.baseZ + (p.moveAxis === 'z' ? offset : 0);
+          p.group.position.set(p.x, p.y, p.z);
+        }
+
+        if (p.type === 'crumble') {
+          if (p.crumbleState === 'shaking') {
+            p.crumbleTimer += dt;
+            p.group.position.x = p.baseX + Math.sin(elapsed * 52) * 0.14;
+            p.group.position.z = p.baseZ + Math.cos(elapsed * 46) * 0.14;
+            p.mat.emissive.set('#ff6b2b');
+            p.mat.emissiveIntensity = 0.55;
+            if (p.crumbleTimer > 0.85) {
+              p.crumbleState = 'fallen';
+              p.crumbleTimer = 0;
+              p.solid = false;
+              p.group.visible = false;
+            }
+          } else if (p.crumbleState === 'fallen') {
+            p.crumbleTimer += dt;
+            if (p.crumbleTimer > 3.2) {
+              p.crumbleState = 'solid';
+              p.crumbleTimer = 0;
+              p.solid = true;
+              p.group.visible = true;
+              p.group.position.set(p.baseX, p.baseY, p.baseZ);
+              p.mat.emissive.set('#381e06');
+              p.mat.emissiveIntensity = 0.08;
+            }
+          }
+        }
+
+        if (p.padRing) {
+          p.padRing.position.y = p.h * 0.5 + 0.14 + Math.sin(elapsed * 4.5) * 0.05;
+        }
+
+        p.dx = p.x - prevX;
+        p.dy = p.y - prevY;
+        p.dz = p.z - prevZ;
+      }
+
+      for (const s of sweepers) {
+        s.angle += s.speed * dt;
+        s.group.rotation.y = s.angle;
+      }
+
+      for (const pd of pendulums) {
+        pd.angle = Math.sin(elapsed * pd.speed + pd.phase) * pd.maxAngle;
+        pd.pivot.rotation.z = pd.angle;
+      }
+
+      for (const cp of checkpoints) {
+        cp.orb.rotation.y += dt * (cp.activated ? 2.6 : 0.9);
+      }
+
+      for (const c of crystals) {
+        if (c.collected) continue;
+        c.group.position.y = c.baseY + Math.sin(elapsed * 2.4 + c.phase) * 0.35;
+        c.mesh.rotation.y += dt * 1.8;
+      }
+    },
+  };
+}
