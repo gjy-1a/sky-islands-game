@@ -786,9 +786,15 @@ function landOnIsland(isl) {
   parkourCourse.setVisible(false);
   runner.setVisible(true);
 
-  const dismount = glider.state.position.clone().add(new THREE.Vector3(3.2, 0.8, 1.5));
-  const gy = isl.y + world.sampleIslandTopHeight(isl, dismount.x - isl.x, dismount.z - isl.z);
-  dismount.y = gy + 0.4;
+  const dx = glider.state.position.x + 3.2 - isl.x;
+  const dz = glider.state.position.z + 1.5 - isl.z;
+  const dDist = Math.hypot(dx, dz);
+  const maxR = isl.radius * 0.72;
+  const scale = dDist > maxR ? maxR / dDist : 1;
+  const lx = dx * scale;
+  const lz = dz * scale;
+  const gy = isl.y + world.sampleIslandTopHeight(isl, lx, lz);
+  const dismount = new THREE.Vector3(isl.x + lx, gy + 0.5, isl.z + lz);
   runner.state.respawnPos.copy(dismount);
   runner.resetToCheckpoint(dismount);
   runner.spawnJumpRing(dismount, '#ffe5dc');
@@ -868,16 +874,18 @@ function enterMode(modeName, resetProgress = false) {
     glider.setVisible(false);
     parkourCourse.setVisible(true);
     runner.setVisible(true);
-    if (resetProgress || parkourWon) {
+    if (resetProgress || parkourWon || parkourTime === 0) {
       parkourCourse.reset();
       parkourCrystals = 0;
       parkourTime = 0;
       parkourWon = false;
       runner.fullReset(new THREE.Vector3(0, 43.2, 48));
-    } else if (parkourTime === 0) {
-      runner.fullReset(new THREE.Vector3(0, 43.2, 48));
     } else {
-      runner.resetToCheckpoint();
+      // Always restore respawn anchor from the active Parkour checkpoint (never stale Island Stroll coords!)
+      const cp = parkourCourse.checkpoints[runner.state.checkpointIndex] || parkourCourse.checkpoints[0];
+      const cpSpawn = cp.pos.clone().add(new THREE.Vector3(0, 0.85, 0));
+      runner.state.respawnPos.copy(cpSpawn);
+      runner.resetToCheckpoint(cpSpawn);
     }
     parkourCamYaw = 0;
     parkourCamPitch = 0.34;

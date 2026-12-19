@@ -210,7 +210,7 @@ export function createSkySystem(scene, textures) {
           vec2 uv = d.xz / (h + 0.22) * 1.45 + vec2(uTime * 0.004, uTime * 0.0018);
           float wisp = smoothstep(0.50, 0.84, fbm(uv * 1.3));
           float fade = smoothstep(0.03, 0.22, h) * (1.0 - smoothstep(0.75, 1.0, h) * 0.35);
-          float sunSide = pow(max(dot(d, normalize(uSunDir)), 0.0), 3.0);
+          float sunSide = pow(max(dot(d, normalize(uSunDir)), 0.0001), 3.0);
           vec3 cloudCol = mix(uHorizon * 1.06, uSunColor * 1.15, 0.35 + sunSide * 0.55);
           col = mix(col, cloudCol, wisp * fade * 0.34);
         }
@@ -231,7 +231,7 @@ export function createSkySystem(scene, textures) {
         }
 
         // Mie forward scattering haze & crisp realistic sun/moon disc
-        float sunCos = max(dot(d, normalize(uSunDir)), 0.0);
+        float sunCos = max(dot(d, normalize(uSunDir)), 0.0001);
         float haze = pow(sunCos, 6.0) * 0.28;
         float corona = pow(sunCos, 96.0) * 0.62;
         float disc = smoothstep(0.99958, 0.99985, sunCos) * 2.4;
@@ -423,7 +423,7 @@ export function createSkySystem(scene, textures) {
         vec3 col = mix(uShadowColor * 1.12, uTopColor, ridge);
 
         vec3 viewXZ = normalize(vec3(vWorldXZ.x, 20.0, vWorldXZ.y));
-        float silver = pow(max(dot(viewXZ, normalize(uSunDir)), 0.0), 4.0) * smoothstep(0.45, 0.90, fluff) * 0.25;
+        float silver = pow(max(dot(viewXZ, normalize(uSunDir)), 0.0001), 4.0) * smoothstep(0.45, 0.90, fluff) * 0.25;
         col += uTopColor * silver;
 
         float distFade = smoothstep(260.0, 1060.0, vDist);
@@ -511,10 +511,10 @@ export function createSkySystem(scene, textures) {
       uniform float uTime;
       varying vec2 vUv;
       void main() {
-        float edge = sin(vUv.x * 3.14159265);
+        float edge = max(0.0, sin(clamp(vUv.x, 0.0, 1.0) * 3.14159265));
         float vertical = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
         float shimmer = 0.8 + 0.2 * sin(vUv.x * 14.0 + uTime * 0.8);
-        float alpha = pow(edge, 2.2) * vertical * shimmer * uStrength;
+        float alpha = (edge > 0.001 ? pow(edge, 2.2) : 0.0) * vertical * shimmer * uStrength;
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
@@ -523,7 +523,7 @@ export function createSkySystem(scene, textures) {
   const rayConfigs = [
     [-45, 75, -35, 38, 220],
     [38, 82, -20, 44, 240],
-    [-12, 92, 62, 46, 250],
+    [-52, 92, 74, 42, 240],
     [72, 74, 54, 34, 210],
     [-78, 85, 42, 40, 230],
   ];
@@ -622,10 +622,11 @@ export function createSkySystem(scene, textures) {
       void main() {
         float r = length(vPos);
         float t = clamp((r - 185.0) / 27.0, 0.0, 1.0);
-        float softBand = sin(t * 3.14159265);
+        float softBand = max(0.0, sin(t * 3.14159265));
         float footFade = smoothstep(0.0, 55.0, vPos.y);
         vec3 col = spectral(t);
-        gl_FragColor = vec4(col, pow(softBand, 1.35) * footFade * uOpacity);
+        float bandAlpha = softBand > 0.001 ? pow(softBand, 1.35) : 0.0;
+        gl_FragColor = vec4(col, bandAlpha * footFade * uOpacity);
       }
     `,
   });

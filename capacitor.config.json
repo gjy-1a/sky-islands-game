@@ -1,0 +1,9 @@
+{
+  "appId": "com.skyward.skyislands",
+  "appName": "云端群岛·云翼",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#1b355c",
+    "allowMixedContent": true
+  }
+}

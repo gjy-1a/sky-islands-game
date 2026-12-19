@@ -4,6 +4,10 @@ node_modules/
 # Build output
 dist/
 dist-ssr/
+release-apk/
+android/app/src/main/assets/public/
+android/app/build/
+android/.gradle/
 
 # Logs
 *.log
