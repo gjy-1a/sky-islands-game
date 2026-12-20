@@ -9,6 +9,13 @@ export const STAGE_NAMES = [
   '三 · 风垫跃迁',
   '四 · 天钟悬桥',
   '五 · 星穹之巅',
+  '六 · 双岔浮廊',
+  '七 · 逆风轮舞',
+  '八 · 云泉二跃',
+  '九 · 钟摆疾驰',
+  '十 · 双星飞渡',
+  '十一 · 潮汐浮舟',
+  '十二 · 天门终试',
 ];
 
 export function createParkourCourse(scene, textures) {
@@ -413,7 +420,7 @@ export function createParkourCourse(scene, textures) {
     crystals.push({ group: g, mesh, baseY: y, phase: idx * 0.6, collected: false, pos: new THREE.Vector3(x, y, z) });
   }
 
-  // ===== HANDCRAFTED 5-STAGE SKY PARKOUR LAYOUT =====
+  // ===== HANDCRAFTED 12-STAGE SKY PARKOUR LAYOUT =====
 
   // Stage 1: Floating Sky Stairs ("云阶初登")
   addPlatform({ x: 0, y: 42, z: 48, w: 10, d: 10, type: 'checkpoint', checkpointIndex: 0, hasUnderside: true });
@@ -485,9 +492,90 @@ export function createParkourCourse(scene, textures) {
   addGrappleOrb({ x: 11.5, y: 92.8, z: -162.0 });
   addCrystal(11.5, 93.0, -161.2, 17);
   addPlatform({ x: 11.5, y: 94.5, z: -167.5, w: 6.4, d: 5.6, type: 'stone', hasUnderside: true });
-  const goalPlat = addPlatform({ x: 11.5, y: 95.4, z: -181.0, w: 13.0, d: 12.0, type: 'goal', hasUnderside: true });
+  // The original summit now opens onto seven more trials.
+  const gate=(x,y,z)=>addPlatform({x,y,z,w:10,d:9,type:'checkpoint',
+    checkpointIndex:checkpoints.length,hasUnderside:true});
+  const tile=(x,y,z,type='stone',w=5,d=5,opts={})=>addPlatform({x,y,z,w,d,type,...opts});
+  const gem=(x,y,z)=>addCrystal(x,y,z,crystals.length);
+  const shuttle=(x,y,z,amp,speed,phase=0,axis='x')=>
+    tile(x,y,z,'moving',5.4,4.8,{moveAxis:axis,moveAmp:amp,moveSpeed:speed,movePhase:phase});
+  const drum=(x,y,z,speed)=>{
+    tile(x,y,z,'stone',9,8,{hasUnderside:true});
+    addSweeper({x,y:y+1.4,z,armLength:4.3,speed});
+  };
+  const spring=(x,y,z)=>tile(x,y,z,'bounce',5.6,5.6,{bouncePower:33});
+
+  gate(11.5,95.4,-181);
+  for(let i=0;i<5;i++){
+    const z=-190-i*7.5,y=96+i*.7;
+    tile(7,y,z,'crumble',4.7,4.6);
+    if(i%2===0){gem(7,y+2.4,z);tile(16,y,z,'stone',5.1,5.1);}
+    else shuttle(16,y,z,2.7,1.55,i);
+  }
+  gate(11.5,99.4,-229);
+  drum(10,100,-239,1.85); gem(10,103,-239);
+  tile(5,101,-248,'stair');
+  drum(0,102,-257,-2.1); gem(0,105,-257);
+  tile(-5,103,-266,'stair');
+  drum(-9,104,-275,2.45); gem(-9,107,-275);
+
+  gate(-9,105,-285);
+  spring(-9,105.5,-294); gem(-9,115,-298);
+  tile(-9,115,-307,'stone',9,9,{hasUnderside:true});
+  tile(-4,116,-315,'crumble');
+  spring(0,116.5,-322); gem(0,126,-326);
+  tile(0,126,-335,'stone',9,9,{hasUnderside:true});
+
+  gate(0,127,-345);
+  for(let i=0;i<2;i++){
+    const x=i?4:0,z=-360-i*31;
+    tile(x,127,z,'stone',5.8,21);
+    addBoostStrip({x,y:127.7,z,w:3.8,d:19});
+    addPendulum({x,z:z+4,pivotY:137,chainLen:7.7,maxAngle:.83,speed:1.88+i*.3,phase:i});
+    addPendulum({x,z:z-5,pivotY:137,chainLen:7.7,maxAngle:.84,speed:2.1,phase:2+i});
+    tile(x,127,z-15,'crumble',4.5,4.2);
+    gem(x,129.5,z-1); gem(x,129.5,z-15);
+  }
+  gate(4,127,-414);
+  tile(4,128,-423,'stair',5,6);
+  addGrappleOrb({x:4,y:134,z:-433}); gem(4,134.6,-433);
+  tile(4,131,-442,'stone',7,7);
+  shuttle(0,132,-451,2.8,1.8); gem(0,134.5,-451);
+  tile(-4,133,-460,'crumble',5,5);
+  addGrappleOrb({x:-4,y:139,z:-470}); gem(-4,139.6,-470);
+  tile(-4,136,-479,'stone',7,7);
+
+  gate(-4,137,-489);
+  shuttle(-4,137,-498,3.2,1.7);
+  shuttle(0,138,-506,1.4,1.4,0,'y'); gem(0,140,-506);
+  tile(4,139,-514,'crumble',4.4,4.4);
+  shuttle(4,140,-522,3.1,1.9,Math.PI); gem(4,142.5,-522);
+  shuttle(0,141,-530,1.6,1.7,1,'z');
+  tile(-4,142,-538,'crumble',4.4,4.4); gem(-4,144.5,-538);
+
+  gate(-4,143,-547);
+  drum(-4,144,-557,2.65); gem(-4,147,-557);
+  tile(0,145,-566,'crumble',4.3,4.3);
+  shuttle(3,146,-574,2.8,1.9); gem(3,148.5,-574);
+  spring(3,147,-582); gem(3,156,-587);
+  tile(3,156,-595,'stone',8,8,{hasUnderside:true});
+  tile(0,157,-604,'crumble',4.6,4.8);
+  addGrappleOrb({x:0,y:163,z:-614}); gem(0,163.5,-614);
+  tile(0,160,-623,'stone',6,7);
+  drum(0,161,-633,-2.8); gem(0,164,-633);
+  const goalPlat=tile(0,162,-645,'goal',14,13,{hasUnderside:true});
   const goalPos = new THREE.Vector3(goalPlat.x, goalPlat.y + goalPlat.h * 0.5 + 1.5, goalPlat.z - 1.5);
 
+  const sections=new Map();
+  for(const piece of [...root.children]){
+    const section=Math.floor(-piece.position.z/60);
+    if(!sections.has(section)){
+      const group=new THREE.Group();
+      sections.set(section,group);
+      root.add(group);
+    }
+    sections.get(section).add(piece);
+  }
   scene.add(root);
 
   function resetCourse(checkpoint = 0) {
@@ -533,7 +621,8 @@ export function createParkourCourse(scene, textures) {
       root.visible = v;
     },
     reset: resetCourse,
-    update(dt, elapsed) {
+    update(dt,elapsed,playerZ=48) {
+      for(const [i,group] of sections) group.visible=Math.abs(playerZ+i*60+30)<180;
       if (!root.visible) return;
 
       for (const bs of boostStrips) {

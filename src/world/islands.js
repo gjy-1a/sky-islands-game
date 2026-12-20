@@ -1,7 +1,8 @@
+import {makeSkyways,buildSkyways,project} from './skyways.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createSeededRandom, fbm2D, fbm3D, ridgedFbm2D, clamp, smoothstep } from '../math/noise.js';
-import { ISLAND_DEFS, SATELLITE_ISLETS, BRIDGE_LINKS } from './layout.js';
+import { ISLAND_DEFS, SATELLITE_ISLETS } from './layout.js';
 
 const THEME_PALETTES = {
   lush: { grass: '#538a42', grassAlt: '#78a34c', foliage: ['#3d7a36', '#56943f', '#6ba84f'], cliffTop: '#9c8c73', cliffDeep: '#4a4340' },
@@ -664,41 +665,6 @@ function buildBeacon(def, lx, ly, lz, materials, textures) {
   };
 }
 
-function buildRopeBridge(pA, pB, materials) {
-  const group = new THREE.Group();
-  const dir = new THREE.Vector3().subVectors(pB, pA);
-  const dist = dir.length();
-  const steps = Math.max(8, Math.floor(dist / 2.2));
-  const sag = Math.min(5.5, dist * 0.14);
-
-  const ropeLeftPts = [];
-  const ropeRightPts = [];
-  const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(1.05);
-
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const p = new THREE.Vector3().lerpVectors(pA, pB, t);
-    p.y -= Math.sin(t * Math.PI) * sag;
-    ropeLeftPts.push(p.clone().add(perp).add(new THREE.Vector3(0, 0.9, 0)));
-    ropeRightPts.push(p.clone().sub(perp).add(new THREE.Vector3(0, 0.9, 0)));
-
-    if (i < steps) {
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.18, 0.95), materials.wood);
-      plank.position.copy(p);
-      plank.lookAt(pB.x, p.y, pB.z);
-      plank.castShadow = true;
-      plank.receiveShadow = true;
-      group.add(plank);
-    }
-  }
-
-  const leftRope = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropeLeftPts), steps, 0.07, 5), materials.rope);
-  const rightRope = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropeRightPts), steps, 0.07, 5), materials.rope);
-  batchParts(group, [...group.children], materials.wood);
-  group.add(leftRope, rightRope);
-  return group;
-}
-
 export function createWorldIslands(scene, textures, mobile = false) {
   // Animate the batched foliage at the vertex level on touch devices.
   const breeze = { value: 0 };
@@ -774,6 +740,10 @@ export function createWorldIslands(scene, textures, mobile = false) {
   const waterfalls = [];
   const islandColliders = [];
   const worldGroup = new THREE.Group();
+  const bridgeSegs=makeSkyways(sampleIslandTopHeight);
+  const skyways=buildSkyways(bridgeSegs);
+  worldGroup.add(skyways);
+  const onPath=(s,x,z)=>bridgeSegs.some(e=>(e.from===s||e.to===s) && project(e,{x:x+s.x,z:z+s.z},2));
   const byId = new Map();
   const cameraBlockers = [];
 
@@ -859,6 +829,7 @@ export function createWorldIslands(scene, textures, mobile = false) {
         const pz = Math.sin(def.waterfallAngle) * def.radius * 0.45;
         if (Math.hypot(tx - px, tz - pz) < 7.8) continue;
       }
+      if(onPath(def,tx,tz)) continue;
       const ty = sampleIslandTopHeight(def, tx, tz);
       const tree = buildTree(rand() > 0.45 ? 'pine' : 'broadleaf', palette, rand, materials);
       tree.position.set(tx, ty - 0.25, tz);
@@ -894,6 +865,7 @@ export function createWorldIslands(scene, textures, mobile = false) {
       const d = islet.radius * (0.15 + rand() * 0.42);
       const tx = Math.cos(a) * d;
       const tz = Math.sin(a) * d;
+      if(onPath(islet,tx,tz)) continue;
       const ty = sampleIslandTopHeight(islet, tx, tz);
       const tree = buildTree(rand() > 0.5 ? 'pine' : 'broadleaf', palette, rand, materials);
       tree.position.set(tx, ty - 0.2, tz);
@@ -901,20 +873,6 @@ export function createWorldIslands(scene, textures, mobile = false) {
       trees.push(tree);
     }
     batchForest(group, trees, materials);
-  }
-
-  // Connect nearby islands/islets with sagging rope bridges
-  const bridgeSegs = [];
-  for (const link of BRIDGE_LINKS) {
-    const a = byId.get(link.from);
-    const b = SATELLITE_ISLETS[link.toIndex];
-    if (!a || !b) continue;
-    const dir = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize();
-    const pA = new THREE.Vector3(a.x + dir.x * (a.radius * 0.85), a.y + 0.5, a.z + dir.z * (a.radius * 0.85));
-    const pB = new THREE.Vector3(b.x - dir.x * (b.radius * 0.8), b.y + 0.5, b.z - dir.z * (b.radius * 0.8));
-    const dist = pA.distanceTo(pB);
-    bridgeSegs.push({ a: pA, b: pB, sag: Math.min(5.5, dist * 0.14) });
-    worldGroup.add(buildRopeBridge(pA, pB, materials));
   }
 
   // Build sculpted distant floating sky islands around horizon for authentic 360° skyline depth
@@ -942,7 +900,7 @@ export function createWorldIslands(scene, textures, mobile = false) {
   return {
     worldGroup,
     cameraBlockers,
-    bridgeSegs,
+    bridgeSegs, skyways,
     beacons,
     waterfalls,
     islandColliders,

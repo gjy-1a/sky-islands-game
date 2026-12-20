@@ -1,3 +1,4 @@
+import {walkingRoute} from './world/skyways.js';
 import * as THREE from 'three';
 import { createGraphics, touch } from './visuals/quality.js';
 import { loadJourney, saveJourney, readProgress, collected, restoreItems } from './ui/journey.js';
@@ -146,7 +147,7 @@ let pendingBeaconWin = saved?.pendingBeacons === true && progress.beacons === wo
 let saveTimer = 0, dirty = false;
 let journeyStarted = !!saved;
 let currentRun = progress.run;
-let lastStrollIsland = ISLAND_DEFS.find(i => i.id === saved?.island) || ISLAND_DEFS[0];
+let lastStrollIsland = world.islandColliders.find(i => i.id === saved?.island) || ISLAND_DEFS[0];
 let flightPose = progress.pose;
 let confirmingRestart = false;
 
@@ -168,6 +169,7 @@ let ringTrialTime = 0;
 let parkourCrystals = 0;
 let parkourTime = currentRun.time;
 let parkourWon = currentRun.complete;
+let practice=-1,trail=null,useStairs=true;
 
 let toastTimer = 0;
 let achTimer = 0;
@@ -215,12 +217,14 @@ const fallbackPlane = new THREE.Plane();
 const hitPoint = new THREE.Vector3();
 
 function clearMoveTarget() {
+  trail=null;
   moveTarget = null;
   destinationName = '';
   waypointGroup.visible = false;
 }
 
 function setMoveTarget(pt, label = '') {
+  if(!label) trail=null;
   destinationName = label;
   if (!moveTarget) moveTarget = new THREE.Vector3();
   moveTarget.copy(pt);
@@ -335,6 +339,8 @@ const input = {
   descend: false,
   boost: false,
   interact: false,
+  dash: false,
+  keyboardDash: false,
 };
 
 const touchInput = {
@@ -358,6 +364,7 @@ function getMergedInput() {
     descend: input.descend,
     boost: input.boost,
     interact: input.interact,
+    dash: input.dash || input.keyboardDash,
   };
 }
 
@@ -435,7 +442,10 @@ window.addEventListener('keydown', (e) => {
     }
   }
   if (e.repeat) return;
-  if (e.code === 'KeyX') triggerActionX();
+  if (e.code === 'KeyX') {
+    input.keyboardDash=activeMode!=='flight';
+    triggerActionX();
+  }
   if (e.code === 'KeyL') triggerLandOrTakeoff();
   if (e.code === 'KeyG') toggleClickToMove();
   if (e.code === 'KeyT') cycleTimePreset();
@@ -469,6 +479,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  if(e.code==='KeyX') input.keyboardDash=false;
   if (keyMap[e.code]) input[keyMap[e.code]] = false;
 });
 
@@ -709,7 +720,7 @@ function updateObjectiveHUD() {
     labelSecondary.textContent = '风晶';
     hudCrystals.textContent = `${crystalsCollected} / ${interactives.totalCrystals}`;
   } else if (activeMode === 'parkour') {
-    labelPrimary.textContent = '检查点';
+    labelPrimary.textContent = practice>=0?'练习':'关卡';
     hudPrimary.textContent = `${runner.state.checkpointIndex + 1} / ${parkourCourse.totalCheckpoints}`;
     dotSecondary.className = 'stat-dot crystal-dot';
     labelSecondary.textContent = '风晶';
@@ -724,6 +735,7 @@ function updateObjectiveHUD() {
 }
 
 function selectTitleMode(modeName) {
+  world.skyways.visible=modeName==='stroll';
   activeMode = modeName;
   modeFlightBtn.classList.toggle('active', modeName === 'flight');
   modeParkourBtn.classList.toggle('active', modeName === 'parkour');
@@ -755,7 +767,7 @@ function selectTitleMode(modeName) {
     runner.setVisible(true);
     runner.fullReset(new THREE.Vector3(0, 43.2, 48));
   } else {
-    startSubtitle.textContent = '漫步七座浮空仙岛、吊桥与飞瀑池畔，寻觅十四朵月华灵莲，随时御风起飞';
+    startSubtitle.textContent = '沿 27 段云梯走遍 22 座浮岛，寻觅十四朵月华灵莲，随时御风起飞';
     startBtn.textContent = '开始漫步';
     startLegend.innerHTML =
       '<span><kbd>WASD</kbd> 漫步</span>' +
@@ -772,7 +784,7 @@ function selectTitleMode(modeName) {
   const notes = {
     flight: '信标 ' + beaconsLit + ' / ' + world.beacons.length + '　风晶 ' + crystalsCollected + ' / ' + interactives.totalCrystals,
     stroll: lastStrollIsland.name + '　灵莲 ' + lotusesCollected + ' / ' + interactives.totalLotuses,
-    parkour: hasRun ? parkourCourse.stageNames[currentRun.checkpoint] + '　' + formatTime(currentRun.time, true) : '五段试炼 · 挑战个人最佳',
+    parkour: hasRun ? parkourCourse.stageNames[currentRun.checkpoint] + '　' + formatTime(currentRun.time, true) : '十二关试炼 · 挑战个人最佳',
   };
   if (journeyStarted && (modeName !== 'parkour' || hasRun)) {
     startBtn.textContent = {flight:'继续飞行', parkour:'继续跑酷', stroll:'继续漫步'}[modeName];
@@ -782,7 +794,7 @@ function selectTitleMode(modeName) {
     startSubtitle.textContent = {
       flight: '穿越云海，点亮七座浮岛的风之信标。',
       parkour: '踏上漂浮的云阶，借牵星引跃上星穹祭坛。',
-      stroll: '走过吊桥与飞瀑，寻齐十四朵月华灵莲。',
+      stroll: '沿云梯走遍22座岛，寻齐十四朵月华灵莲。',
     }[modeName];
     startLegend.textContent = modeName === 'flight' ? '左手滑动转向，右手按住爬升或下降' : '左手滑动移动，右手拖动视角，轻点跳跃可二段跳';
   }
@@ -794,7 +806,9 @@ function applyModeHUD() {
   ignite.classList.add('hidden-instant');
   btnLandIsland.classList.add('hidden-instant');
   statusBanner.classList.add('hidden');
-  atlasBtn.classList.toggle('hidden-instant', activeMode === 'parkour');
+  world.skyways.visible=activeMode==='stroll';
+  atlasBtn.textContent=activeMode==='parkour'?'选关':'图鉴';
+  document.querySelector('[data-page=atlas]').textContent=activeMode==='parkour'?'选关练习':'群岛图鉴';
   const isFlight = activeMode === 'flight';
   const isParkour = activeMode === 'parkour';
   const isStroll = activeMode === 'stroll';
@@ -842,7 +856,7 @@ function teleportStrollToIsland(isl, announce = true) {
   clearMoveTarget();
   lastStrollIsland = isl;
   dirty = true;
-  const lx = 3.5;
+  const lx = Math.min(3.5,isl.radius*.32);
   const lz = Math.min(10, isl.radius * 0.36);
   const gy = isl.y + world.sampleIslandTopHeight(isl, lx, lz);
   const spawn = new THREE.Vector3(isl.x + lx, gy + 0.6, isl.z + lz);
@@ -915,8 +929,9 @@ function takeOffFromStroll() {
   showToast('御风起飞', '重返云海苍穹', 2.2);
 }
 
-function enterMode(modeName, resetProgress = false) {
+function enterMode(modeName, resetProgress = false,trial=-1) {
   if (state !== 'title' && !resetProgress) saveProgress();
+  practice=trial;
   if (state === 'playing' && activeMode === 'flight' && modeName === 'stroll' && !resetProgress && landableIsland) {
     landOnIsland(landableIsland);
     return;
@@ -984,22 +999,23 @@ function enterMode(modeName, resetProgress = false) {
     glider.setVisible(false);
     parkourCourse.setVisible(true);
     runner.setVisible(true);
-    if (resetProgress || currentRun.complete) {
+    if (practice<0 && (resetProgress || currentRun.complete)) {
       currentRun = { time: 0, falls: 0, checkpoint: 0, crystals: [], complete: false };
     }
-    parkourTime = currentRun.time;
+    const run=practice<0?currentRun:{time:0,checkpoint:practice,crystals:[],falls:0};
+    parkourTime = run.time;
     parkourWon = false;
-    parkourCourse.reset(currentRun.checkpoint);
-    parkourCrystals = restoreItems(parkourCourse.crystals, currentRun.crystals);
-    const cp = parkourCourse.checkpoints[currentRun.checkpoint];
+    parkourCourse.reset(run.checkpoint);
+    parkourCrystals = restoreItems(parkourCourse.crystals, run.crystals);
+    const cp = parkourCourse.checkpoints[run.checkpoint];
     runner.fullReset(cp.pos.clone().add(new THREE.Vector3(0, 0.85, 0)));
-    runner.state.checkpointIndex = currentRun.checkpoint;
-    runner.state.falls = currentRun.falls;
+    runner.state.checkpointIndex = run.checkpoint;
+    runner.state.falls = run.falls;
     parkourCamYaw = 0;
     parkourCamPitch = 0.34;
     smoothCamPos.set(runner.state.position.x, runner.state.position.y + 5.5, runner.state.position.z + 11.5);
     smoothLookAt.set(runner.state.position.x, runner.state.position.y + 2, runner.state.position.z - 6);
-    showToast('云阶跑酷', parkourCourse.stageNames[runner.state.checkpointIndex] || '一 · 云阶初登', 2.5);
+    showToast(practice>=0?'单关练习':'云阶跑酷', parkourCourse.stageNames[runner.state.checkpointIndex] || '一 · 云阶初登', 2.5);
   } else {
     // Island Stroll Mode ("浮岛漫步")
     ringTrialActive = false;
@@ -1015,7 +1031,7 @@ function enterMode(modeName, resetProgress = false) {
     glider.parkOnIsland(startIsl);
     runner.setVisible(true);
     teleportStrollToIsland(startIsl, false);
-    showToast('浮岛漫步', startIsl.name + ' · 点图鉴可传送', 2.0);
+    showToast('浮岛漫步', startIsl.name + ' · 图鉴步行，长按流霞闪跨岛', 2.0);
   }
 
   applyModeHUD();
@@ -1024,7 +1040,7 @@ function enterMode(modeName, resetProgress = false) {
 function showVictoryModal({ result, eyebrow, title, medal, isNewBest, timeStr, col2Label, col2Val, falls = null, continueLabel, switchLabel }) {
   lastResult = result;
   byId('restart-btn').textContent = lastResult === 'ring' ? '再赛一轮' : '重新开始';
-  byId('restart-btn').classList.toggle('hidden-instant', lastResult === 'parkour');
+  byId('restart-btn').classList.toggle('hidden-instant', lastResult === 'parkour' || lastResult === 'practice');
   releaseControls();
   state = 'victory';
   saveProgress();
@@ -1048,6 +1064,18 @@ function showVictoryModal({ result, eyebrow, title, medal, isNewBest, timeStr, c
 }
 
 function handleParkourEvent(type, payload) {
+  if(practice>=0 && (type==='checkpoint'||type==='goal') && !parkourWon){
+    parkourWon=true;
+    sound.playBeaconLit();
+    showVictoryModal({
+      result:'practice',eyebrow:'单关练习完成',title:parkourCourse.stageNames[practice],
+      medal:'✓',isNewBest:false,timeStr:formatTime(parkourTime,true),
+      col2Label:'本关风晶',col2Val:String(parkourCrystals),falls:runner.state.falls,
+      continueLabel:practice+1<parkourCourse.totalCheckpoints?'练习下一关':'再练一次',
+      switchLabel:'回到正式挑战',
+    });
+    return;
+  }
   if (type === 'checkpoint') {
     updateObjectiveHUD();
     showToast('抵达新阶段', payload.stageName || `检查点 ${payload.index + 1}`, 2.3);
@@ -1068,7 +1096,11 @@ function handleParkourEvent(type, payload) {
       showToast('花风托回', '已轻盈回到浮岛草坪', 1.3);
     }
   } else if (type === 'arrived') {
-    clearMoveTarget();
+    if(trail?.points.length) setMoveTarget(trail.points.shift(),trail.at.name);
+    else {
+      if(trail) showToast('徒步抵达',trail.at.name,1.7);
+      clearMoveTarget();
+    }
   } else if (type === 'goal' && !parkourWon) {
     clearMoveTarget();
     parkourWon = true;
@@ -1131,9 +1163,10 @@ function drawRadarMinimap() {
   });
 
   if (activeMode === 'parkour') {
-    // Draw Parkour Course Checkpoints & Summit Goal relative to course center (z: 48..-181)
+    // Draw Parkour Course Checkpoints & Summit Goal relative to course center (z: 48..-645)
     const mapX = (wx) => C + wx * 1.35;
-    const mapZ = (wz) => C + (wz + 66) * 0.44;
+    const first=parkourCourse.checkpoints[0].pos.z;
+    const mapZ=wz=>C+53-(first-wz)*106/(first-parkourCourse.goalPos.z);
 
     ctx.strokeStyle = 'rgba(255, 224, 150, 0.32)';
     ctx.lineWidth = 2;
@@ -1169,6 +1202,23 @@ function drawRadarMinimap() {
 
   // Archipelago World Radar (Flight & Stroll)
   const scale = 54 / 210;
+  if(activeMode==='stroll'){
+    for(const path of world.bridgeSegs){
+      const selected=trail?.edges.includes(path);
+      ctx.strokeStyle=selected?'#ffd46a':'#aadad096';
+      ctx.lineWidth=selected?2.5:1.1;
+      ctx.beginPath();
+      ctx.moveTo(C+path.from.x*scale,C+path.from.z*scale);
+      ctx.lineTo(C+path.to.x*scale,C+path.to.z*scale);
+      ctx.stroke();
+    }
+    ctx.fillStyle='#e7fbff';
+    for(const s of world.islandColliders.slice(ISLAND_DEFS.length)){
+      ctx.beginPath();
+      ctx.arc(C+s.x*scale,C+s.z*scale,1.65,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
   for (let i = 0; i < ISLAND_DEFS.length; i++) {
     const isl = ISLAND_DEFS[i];
     const b = world.beacons[i];
@@ -1239,7 +1289,7 @@ function drawRadarMinimap() {
 // Button Bindings
 function saveProgress() {
   if (state === 'title') return true;
-  if (activeMode === 'parkour') {
+  if (activeMode === 'parkour' && practice<0) {
     currentRun = {
       time: parkourTime, checkpoint: runner.state.checkpointIndex, falls: runner.state.falls,
       crystals: collected(parkourCourse.crystals), complete: parkourWon,
@@ -1273,29 +1323,63 @@ function setIslandTarget(isl) {
   }
 }
 
+function walkTo(island){
+  clearMoveTarget();
+  trail=walkingRoute(world.bridgeSegs,runner.state.position,island);
+  if(!trail){showToast('请先落地','站稳后再选择岛屿');return;}
+  setMoveTarget(trail.points.shift(),island.name);
+  showToast('沿云梯步行',island.name+' · 移动摇杆可接管',1.8);
+}
+
+const travelButton=byId('travel-method');
+travelButton.onclick=()=>{useStairs=!useStairs;drawAtlas();};
+
 function drawAtlas() {
+  travelButton.hidden=activeMode!=='stroll';
+  travelButton.textContent=useStairs?'改为传送':'改为步行';
+  byId('island-list').classList.toggle('training',activeMode==='parkour');
+  if(activeMode==='parkour'){
+    byId('atlas-intro').textContent='任选一关练习，正式进度和最佳纪录会保留。';
+    const buttons=parkourCourse.stageNames.map((name,i)=>{
+      const btn=document.createElement('button');
+      btn.textContent=name;
+      btn.classList.toggle('current',i===runner.state.checkpointIndex);
+      btn.onclick=()=>enterMode('parkour',false,i);
+      return btn;
+    });
+    if(practice>=0){
+      const back=document.createElement('button');
+      back.textContent='返回正式挑战';
+      back.onclick=()=>enterMode('parkour');
+      buttons.unshift(back);
+    }
+    byId('island-list').replaceChildren(...buttons);
+    return;
+  }
   const browsing = activeMode === 'parkour' || ringTrialActive;
   byId('atlas-intro').textContent = browsing ? '挑战进行中，仅查看探索进度' :
-    activeMode === 'flight' ? '选择岛屿自动导航，移动摇杆可随时接管' : '选择岛屿，即可传送到当地的草坪';
-  byId('island-list').replaceChildren(...ISLAND_DEFS.map((island, i) => {
-    const lit = world.beacons[i].lit;
+    activeMode === 'flight' ? '选择岛屿自动导航，移动摇杆可随时接管' : useStairs?'步行 · 选择目的地，沿云梯自动行走':'传送 · 选择目的地，立即到达';
+  const destinations=activeMode==='stroll'?world.islandColliders:ISLAND_DEFS;
+  byId('island-list').replaceChildren(...destinations.map((island,i)=>{
+    const main=i<ISLAND_DEFS.length;
+    const lit=world.beacons[i]?.lit;
     const flowers = interactives.lotuses.filter(l => l.islandId === island.id);
     const btn = document.createElement('button');
     btn.disabled = browsing;
     btn.classList.toggle('lit', lit);
     const name = document.createElement('b');
-    name.textContent = (lit ? '✦ ' : '◇ ') + island.name;
+    name.textContent = (main ? lit ? '✦ ' : '◇ ' : '') + island.name;
     const details = document.createElement('span');
-    details.textContent = (lit ? '已点亮' : '未点亮') + ' · 灵莲 ' + collected(flowers).length + '/' + flowers.length;
+    details.textContent = !main ? '小岛 · 云梯 '+world.bridgeSegs.filter(e=>e.from===island||e.to===island).length+' 段' : (lit ? '已点亮' : '未点亮') + ' · 灵莲 ' + collected(flowers).length + '/' + flowers.length;
     btn.append(name, details);
-    btn.onclick = () => { resumeGame(); setIslandTarget(island); };
+    btn.onclick = () => { resumeGame(); if(activeMode==='stroll' && useStairs) walkTo(island); else setIslandTarget(island); };
     return btn;
   }));
 }
 
 function showPage(id) {
   confirmingRestart = false;
-  byId('new-run').textContent = '重开当前模式';
+  byId('new-run').textContent = practice>=0?'重练本关':'重开当前模式';
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('selected', b.dataset.page === id));
   document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== id);
   document.querySelector('.page-body').scrollTop = 0;
@@ -1303,8 +1387,8 @@ function showPage(id) {
   if (id === 'guide') {
     byId('touch-guide').textContent = {
       flight: '左侧滑动控制方向与速度，右侧拖动看四周。按住加速消耗风能，翻滚可吸引风晶。靠近信标时点亮，低空时可降落。',
-      parkour: '左侧摇杆移动，右侧拖动转向。连续起跳可二段跳，接流霞闪跨过断层。在金色灵珠旁点牵星引即可飞跃。',
-      stroll: '左侧摇杆移动，右侧拖动转向。沿罗盘找灵莲，靠近信标即可点亮。点图鉴选岛传送，点御风起飞返回云海。',
+      parkour: '左侧摇杆移动，右侧拖动转向。连续起跳可二段跳，按住流霞闪可连续冲刺。在金色灵珠旁点牵星引即可飞跃。',
+      stroll: '左侧摇杆移动，右侧拖动转向。沿罗盘找灵莲，靠近信标即可点亮。按住流霞闪可连续跨岛，点图鉴沿云梯步行或传送，点御风起飞返回云海。',
     }[activeMode];
   }
 }
@@ -1316,6 +1400,7 @@ function pauseGame(page = 'settings') {
   sound.suspend();
   const ok = saveProgress();
   byId('save-tip').textContent = !ok ? '此设备暂时无法保存，请勿关闭游戏。' :
+    practice>=0?'单关练习不计入纪录，点选关可返回正式挑战。':
     ringTrialActive ? '探索进度已保存。离开本局将结束穿环赛。' :
     activeMode === 'parkour' ? '已保存至检查点 ' + (currentRun.checkpoint + 1) + '，用时和失误次数会保留。' :
     '已自动保存进度。重开只会重置当前模式，保留成就和最佳纪录。';
@@ -1368,6 +1453,7 @@ byId('resume-btn').onclick = resumeGame;
 atlasBtn.onclick = () => pauseGame('atlas');
 byId('home-btn').onclick = () => {
   saveProgress();
+  practice=-1;
   state = 'title';
   ringTrialActive = false;
   interactives.setActiveTrialRing(-1);
@@ -1382,6 +1468,7 @@ byId('home-btn').onclick = () => {
   selectTitleMode(activeMode);
 };
 byId('new-run').onclick = () => {
+  if(practice>=0){ enterMode('parkour',false,practice);return; }
   if (!confirmingRestart) {
     confirmingRestart = true;
     byId('new-run').textContent = '确认重开';
@@ -1422,10 +1509,14 @@ document.getElementById('photo-exit-btn').addEventListener('click', togglePhotoM
 btnLandIsland.addEventListener('click', triggerLandOrTakeoff);
 btnBoardGlider.addEventListener('click', triggerLandOrTakeoff);
 document.getElementById('btn-roll').addEventListener('click', triggerActionX);
-document.getElementById('btn-dash').addEventListener('click', triggerActionX);
+bindHoldButton('btn-dash','dash',triggerActionX);
 btnGrapple.addEventListener('click', () => { runner.state.queuedGrapple = true; });
 
 continueBtn.addEventListener('click', () => {
+  if(lastResult==='practice'){
+    enterMode('parkour',false,Math.min(practice+1,parkourCourse.totalCheckpoints-1));
+    return;
+  }
   if (activeMode === 'parkour') {
     enterMode('parkour', true);
   } else {
@@ -1440,6 +1531,7 @@ continueBtn.addEventListener('click', () => {
 });
 
 switchOtherBtn.addEventListener('click', () => {
+  if(lastResult==='practice'){enterMode('parkour');return;}
   if (activeMode === 'parkour') enterMode('stroll', false);
   else enterMode('parkour', false);
 });
@@ -1772,11 +1864,11 @@ function checkStrollInteractions() {
   }
 
   // Detect current island name for HUD
-  let curName = '吊桥云径';
-  for (const isl of ISLAND_DEFS) {
-    if (Math.hypot(p.x - isl.x, p.z - isl.z) < isl.radius * 1.05) {
+  let curName = '浮空云梯';
+  for (const isl of world.islandColliders) {
+    if (Math.hypot(p.x - isl.x, p.z - isl.z) < isl.radius * .94 && Math.abs(p.y-isl.y)<12) {
       curName = isl.name;
-      lastStrollIsland = isl;
+      if(runner.state.grounded) lastStrollIsland = isl;
       break;
     }
   }
@@ -1791,7 +1883,15 @@ function checkStrollInteractions() {
   }
 
   // Compass points to nearest uncollected Moon-Lotus
-  if (nearestLotus) {
+  if(trail && moveTarget){
+    tmpVec.subVectors(moveTarget,p);
+    const targetYaw=Math.atan2(-tmpVec.x,-tmpVec.z);
+    compassArrow.style.transform='rotate('+(parkourCamYaw-targetYaw)*180/Math.PI+'deg)';
+    compassTarget.textContent='步行 · '+trail.at.name;
+    let remaining=tmpVec.length(),last=moveTarget;
+    for(const pt of trail.points){remaining+=pt.distanceTo(last);last=pt;}
+    compassDist.textContent=Math.round(remaining)+' m';
+  } else if (nearestLotus) {
     tmpVec.subVectors(nearestLotus.pos, p);
     const targetYaw = Math.atan2(-tmpVec.x, -tmpVec.z);
     let rel = targetYaw - parkourCamYaw;
@@ -1888,7 +1988,7 @@ function animate(now) {
     saveTimer += timed;
     if (dirty || saveTimer >= 5) saveProgress();
     if (activeMode === 'flight') updateCooldown(byId('btn-roll'), glider.state.barrelRollCooldown);
-    else updateCooldown(btnDashEl, runner.state.dashCooldown);
+
   }
   elapsed += dt;
   const freezeActors = state === 'photo';
@@ -1898,7 +1998,7 @@ function animate(now) {
   interactives.update(worldDt, elapsed);
   if (activeMode === 'parkour' && !freezeActors) {
     courseTime += dt;
-    parkourCourse.update(dt, courseTime);
+    parkourCourse.update(dt,courseTime,state==='title'?48:runner.state.position.z);
   }
   const curInput = getMergedInput();
 
@@ -2044,6 +2144,11 @@ function animate(now) {
       }
     }
 
+    if(trail && moveTarget && !isDragging && state==='playing'){
+      const yaw=Math.atan2(runner.state.position.x-moveTarget.x,runner.state.position.z-moveTarget.z);
+      const diff=yaw-parkourCamYaw;
+      parkourCamYaw+=Math.atan2(Math.sin(diff),Math.cos(diff))*Math.min(1,dt*4);
+    }
     const horizDist = parkourCamDist * Math.cos(parkourCamPitch);
     desiredCamPos.set(
       runner.state.position.x + Math.sin(parkourCamYaw) * horizDist,
@@ -2062,7 +2167,7 @@ function animate(now) {
     if (!isParkour) protectStrollView();
     camera.lookAt(smoothLookAt);
 
-    const dashing = runner.state.dashTimer > 0 || runner.state.onBoostStrip;
+    const dashing = curInput.dash || runner.state.dashTimer > 0 || runner.state.onBoostStrip;
     const targetFov = dashing ? 68 : curInput.boost && state === 'playing' ? 65 : 60;
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6.5);
     camera.updateProjectionMatrix();
@@ -2072,7 +2177,7 @@ function animate(now) {
     hudAlt.textContent = `${Math.max(0, Math.round(runner.state.position.y + 60))} m`;
     if (isParkour) hudSpd.textContent = `${runner.state.falls} 次`;
     if (btnJumpEl) btnJumpEl.classList.toggle('active', curInput.climb);
-    if (btnDashEl) btnDashEl.classList.toggle('active', runner.state.dashTimer > 0);
+    if (btnDashEl) btnDashEl.classList.toggle('active', curInput.dash || runner.state.dashTimer > 0);
   }
 
   if (waypointGroup.visible) {

@@ -125,29 +125,21 @@ export const ISLAND_DEFS = [
 
 // Decorative small floating rock islets scattered around for depth & scale
 export const SATELLITE_ISLETS = [
-  { x: -52, y: 18, z: -28, radius: 7.5, depth: 18, seed: 801, theme: 'lush' },
-  { x: 56, y: 15, z: -22, radius: 8.5, depth: 20, seed: 802, theme: 'meadow' },
-  { x: 46, y: 4, z: 54, radius: 6.5, depth: 16, seed: 803, theme: 'autumn' },
-  { x: -52, y: 20, z: 48, radius: 7.2, depth: 21, seed: 804, theme: 'emerald' },
-  { x: -158, y: 16, z: 18, radius: 11.5, depth: 30, seed: 805, theme: 'lush' },
-  { x: 166, y: 38, z: 32, radius: 10.5, depth: 28, seed: 806, theme: 'autumn' },
-  { x: -64, y: 50, z: -116, radius: 9.0, depth: 26, seed: 807, theme: 'highland' },
-  { x: 64, y: 46, z: -118, radius: 9.5, depth: 27, seed: 808, theme: 'meadow' },
-  { x: 120, y: 66, z: 118, radius: 8.0, depth: 22, seed: 809, theme: 'highland' },
-  { x: -135, y: 62, z: 138, radius: 9.0, depth: 25, seed: 810, theme: 'zenith' },
-  { x: 34, y: 74, z: 118, radius: 6.0, depth: 17, seed: 811, theme: 'zenith' },
-  { x: -38, y: 68, z: 120, radius: 6.8, depth: 18, seed: 812, theme: 'zenith' },
-  { x: -18, y: -10, z: -86, radius: 8.5, depth: 22, seed: 813, theme: 'emerald' },
-  { x: 145, y: -6, z: -105, radius: 9.0, depth: 24, seed: 814, theme: 'lush' },
-  { x: 0, y: 98, z: 225, radius: 11.0, depth: 32, seed: 815, theme: 'zenith' },
-];
-
-// Hanging rope/wooden bridges linking nearby lower islands & islets
-export const BRIDGE_LINKS = [
-  { from: 'sanctuary', toIndex: 0 }, // sanctuary <-> islet -52,18,-28
-  { from: 'sanctuary', toIndex: 1 }, // sanctuary <-> islet 56,15,-22
-  { from: 'arch_ruin', toIndex: 2 },
-  { from: 'waterfall', toIndex: 0 },
+  { x: -52, y: 18, z: -28, radius: 7.5, depth: 18, id: 'islet-801', name: '听泉屿', seed: 801, theme: 'lush' },
+  { x: 56, y: 15, z: -22, radius: 8.5, depth: 20, id: 'islet-802', name: '风铃屿', seed: 802, theme: 'meadow' },
+  { x: 46, y: 4, z: 54, radius: 6.5, depth: 16, id: 'islet-803', name: '断云屿', seed: 803, theme: 'autumn' },
+  { x: -52, y: 20, z: 48, radius: 7.2, depth: 21, id: 'islet-804', name: '青松屿', seed: 804, theme: 'emerald' },
+  { x: -158, y: 16, z: 18, radius: 11.5, depth: 30, id: 'islet-805', name: '落霞屿', seed: 805, theme: 'lush' },
+  { x: 166, y: 38, z: 32, radius: 10.5, depth: 28, id: 'islet-806', name: '望潮屿', seed: 806, theme: 'autumn' },
+  { x: -64, y: 50, z: -116, radius: 9.0, depth: 26, id: 'islet-807', name: '弦月屿', seed: 807, theme: 'highland' },
+  { x: 64, y: 46, z: -118, radius: 9.5, depth: 27, id: 'islet-808', name: '流光屿', seed: 808, theme: 'meadow' },
+  { x: 120, y: 66, z: 118, radius: 8.0, depth: 22, id: 'islet-809', name: '霞光台', seed: 809, theme: 'highland' },
+  { x: -135, y: 62, z: 138, radius: 9.0, depth: 25, id: 'islet-810', name: '霜枫屿', seed: 810, theme: 'zenith' },
+  { x: 34, y: 74, z: 118, radius: 6.0, depth: 17, id: 'islet-811', name: '金羽台', seed: 811, theme: 'zenith' },
+  { x: -38, y: 68, z: 120, radius: 6.8, depth: 18, id: 'islet-812', name: '登云台', seed: 812, theme: 'zenith' },
+  { x: -18, y: -10, z: -86, radius: 8.5, depth: 22, id: 'islet-813', name: '云谷', seed: 813, theme: 'emerald' },
+  { x: 145, y: -6, z: -105, radius: 9.0, depth: 24, id: 'islet-814', name: '晚风屿', seed: 814, theme: 'lush' },
+  { x: 0, y: 98, z: 225, radius: 11.0, depth: 32, id: 'islet-815', name: '摘星台', seed: 815, theme: 'zenith' },
 ];
 
 // Rising thermal updraft columns positioned to help reach higher islands seamlessly

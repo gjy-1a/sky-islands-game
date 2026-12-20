@@ -1204,12 +1204,12 @@ button:disabled { cursor: default; }
 .touch .alt-icon { font-size: 15px; }
 .touch .gold-action { color:#ffe6b2; border-color:#ffdc9b; background:#825327d9; }
 .touch #btn-roll, .touch #btn-dash { grid-area: 2/1; }
-.touch #btn-climb, .touch #btn-jump { grid-area: 2/2; }
+.touch #btn-climb, .touch #btn-jump, .touch #btn-respawn { grid-area: 2/2; }
 .touch #btn-boost { grid-area: 3/1; }
 .touch #btn-descend { grid-area: 3/2; }
 .touch #btn-land-island, .touch #btn-grapple, .touch #btn-board-glider { grid-area: 1/2; }
 .touch #btn-ignite { grid-area: 1/1; }
-.touch #btn-respawn { grid-area: 1/1; }
+.touch[data-mode="parkour"] #btn-jump { grid-area: 1/1; }
 .touch #parkour-controls { grid-template-rows: repeat(2,var(--pad)); }
 .touch #btn-jump, .touch #btn-climb { background: #164862de; border-color: #a0edff; }
 .touch .alt-btn.active, .touch .alt-btn:active, .touch #btn-jump.active, .touch #btn-climb.active { background: #057b99; box-shadow:0 0 14px #6afeff93; }
@@ -1282,3 +1282,10 @@ button:disabled { cursor: default; }
   #tabs button { height: 34px; }
   #save-tip { font-size: 10px; }
 }
+
+#travel-method { float:right; margin:0 0 6px 8px; height:36px; padding:0 16px; border:1px solid #e4c17d; color:#ffe1a5; background:#6547228c; border-radius:18px; font-size:13px; cursor:pointer; }
+#travel-method:not([hidden]) + #atlas-intro { min-height:36px; display:flex; align-items:center; }
+#island-list { clear:both; }
+#island-list.training button { height:clamp(37px,10vh,52px); }
+#island-list.training .current { color:#ffdf99; border-color:#e4ba6f; background:#64482166; }
+@media(max-height:370px){ #island-list.training {grid-template-columns:repeat(4,minmax(0,1fr));} #island-list.training button {font-size:12px;} }

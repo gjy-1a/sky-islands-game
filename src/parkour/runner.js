@@ -1,3 +1,4 @@
+import {strollFloor} from '../world/skyways.js';
 import * as THREE from 'three';
 
 // Ethereal Xianxia-inspired Sky Fairy Maiden runner ("银发红衣仙子")
@@ -679,7 +680,6 @@ export function createRunner(scene, textures) {
     queuedDash: false,
     queuedGrapple: false,
     dashTimer: 0,
-    dashCooldown: 0,
     dashDir: new THREE.Vector3(0, 0, -1),
     grappleTarget: null,
     grappleTimer: 0,
@@ -713,7 +713,6 @@ export function createRunner(scene, textures) {
     state.coyoteTimer = 0.12;
     state.jumpBufferTimer = 0;
     state.dashTimer = 0;
-    state.dashCooldown = 0;
     state.grappleTarget = null;
     state.grappleTimer = 0;
     tetherLine.visible = false;
@@ -764,7 +763,6 @@ export function createRunner(scene, textures) {
 
       if (!root.visible) return;
 
-      if (state.dashCooldown > 0) state.dashCooldown = Math.max(0, state.dashCooldown - dt);
 
       // Find nearest Grapple Orb in Parkour mode
       state.nearGrappleOrb = null;
@@ -809,7 +807,6 @@ export function createRunner(scene, textures) {
         if (state.grappleTimer <= 0 || state.position.distanceTo(state.grappleTarget) < 1.2) {
           state.velocity.set(-Math.sin(state.yaw) * 11, 10.5, -Math.cos(state.yaw) * 11);
           state.jumpsLeft = 1;
-          state.dashCooldown = 0;
           state.grappleTarget = null;
           tetherLine.visible = false;
           spawnJumpRing(state.position, '#8ef6ff');
@@ -847,12 +844,12 @@ export function createRunner(scene, textures) {
         const dx = moveTarget.x - state.position.x;
         const dz = moveTarget.z - state.position.z;
         const dist = Math.hypot(dx, dz);
-        if (dist > 0.42) {
+        if (dist > (terrainConfig ? .85 : .42)) {
           wishX = dx / dist;
           wishZ = dz / dist;
           wishLen = 1;
           // Auto-hop assist when click-to-move climbs stairs!
-          if (state.grounded && moveTarget.y > state.position.y + 0.55 && dist < 6.5) {
+          if (course && state.grounded && moveTarget.y > state.position.y + 0.55 && dist < 6.5) {
             state.queuedJump = true;
           }
         } else if (onEvent) {
@@ -860,22 +857,16 @@ export function createRunner(scene, textures) {
         }
       }
 
-      // Trigger Celestial Air-Dash ("流霞闪")
-      if (state.queuedDash) {
-        state.queuedDash = false;
-        if (state.dashCooldown <= 0) {
-          state.dashTimer = 0.21;
-          state.dashCooldown = 1.05;
-          if (wishLen > 0.05) {
-            state.dashDir.set(wishX, 0, wishZ).normalize();
-          } else {
-            state.dashDir.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw)).normalize();
-          }
-          state.yaw = Math.atan2(-state.dashDir.x, -state.dashDir.z);
-          spawnJumpRing(state.position, '#ffb5c8');
-          sound.playDash();
-          if (onEvent) onEvent('dash', state.position);
-        }
+      // A tap can redirect an active dash immediately. Holding chains full bursts.
+      if(state.queuedDash || (input.dash && state.dashTimer<=0)){
+        state.queuedDash=false;
+        state.dashTimer=.21;
+        if(wishLen>.05) state.dashDir.set(wishX,0,wishZ).normalize();
+        else state.dashDir.set(-Math.sin(state.yaw),0,-Math.cos(state.yaw));
+        state.yaw=Math.atan2(-state.dashDir.x,-state.dashDir.z);
+        spawnJumpRing(state.position,'#ffb5c8');
+        sound.playDash();
+        if(onEvent) onEvent('dash',state.position);
       }
 
       // Check Wind Boost Strips on Parkour course
@@ -893,11 +884,29 @@ export function createRunner(scene, textures) {
         }
       }
 
-      if (state.dashTimer > 0) {
+      const dashing=state.dashTimer>0;
+
+      if (dashing) {
         state.dashTimer = Math.max(0, state.dashTimer - dt);
         state.velocity.x = state.dashDir.x * 24.5;
         state.velocity.z = state.dashDir.z * 24.5;
         state.velocity.y = Math.max(0, state.velocity.y * 0.25);
+        // In free stroll only, match the approach height of the nearest island
+        // in the dash lane. Horizontal steering stays under player control.
+        if(terrainConfig && input.dash && !state.grounded){
+          let nearest=Infinity;
+          for(const s of terrainConfig.islandColliders){
+            const x=s.x-state.position.x,z=s.z-state.position.z;
+            const along=x*state.dashDir.x+z*state.dashDir.z;
+            const offset=x*state.dashDir.z-z*state.dashDir.x;
+            if(along<=0 || along>=nearest || Math.abs(offset)>s.radius*.82) continue;
+            nearest=along;
+            const targetY=s.y+terrainConfig.sampleIslandTopHeight(s,0,0)+3.5;
+            const slope=(targetY-state.position.y)/Math.max(2,along-s.radius*.94);
+            state.velocity.y=THREE.MathUtils.clamp(slope*24.5,-30,35);
+
+          }
+        }
       } else {
         const baseSpeed = (state.onBoostStrip ? 19.5 : input.boost ? 14.5 : 10.6) * Math.min(1, wishLen);
         const accel = state.grounded ? 14.0 : 8.5;
@@ -937,7 +946,7 @@ export function createRunner(scene, textures) {
       }
 
       // Gravity (suspended during dash burst!)
-      if (state.dashTimer <= 0) {
+      if (!dashing) {
         state.velocity.y -= GRAVITY * dt;
         if (state.velocity.y < -42) state.velocity.y = -42;
       }
@@ -973,7 +982,6 @@ export function createRunner(scene, textures) {
               state.velocity.y = p.bouncePower;
               state.grounded = false;
               state.jumpsLeft = 1;
-              state.dashCooldown = 0;
               spawnJumpRing(state.position, '#7ff6ff');
               sound.playBounce();
               if (onEvent) onEvent('bounce', p);
@@ -982,7 +990,6 @@ export function createRunner(scene, textures) {
               state.velocity.y = 0;
               state.grounded = true;
               state.jumpsLeft = 2;
-              state.dashCooldown = 0;
               state.standingPlat = p;
               if (p.type === 'crumble' && p.crumbleState === 'solid') {
                 p.crumbleState = 'shaking';
@@ -1004,51 +1011,22 @@ export function createRunner(scene, textures) {
         }
       }
 
-      // B. Sculpted Floating Islands & Rope Bridges (for Island Stroll Mode "浮岛漫步"!)
       if (terrainConfig) {
-        const { islandColliders, sampleIslandTopHeight, bridgeSegs } = terrainConfig;
-        for (const isl of islandColliders) {
-          const lx = state.position.x - isl.x;
-          const lz = state.position.z - isl.z;
-          const dist = Math.hypot(lx, lz);
-          if (dist < isl.radius * 0.94) {
-            const groundY = isl.y + sampleIslandTopHeight(isl, lx, lz);
-            if (groundY <= state.position.y + 0.8 && groundY > shadowY) {
-              shadowY = groundY;
-            }
-            if (state.velocity.y <= 0 && prevY >= groundY - 1.2 && state.position.y <= groundY + 0.28) {
-              if (!wasGrounded && state.velocity.y < -7) sound.playLand();
-              state.position.y = groundY;
-              state.velocity.y = 0;
-              state.grounded = true;
-              state.jumpsLeft = 2;
-              state.dashCooldown = 0;
-              // Update safe island respawn anchor whenever grounded cleanly inside plateau
-              if (dist < isl.radius * 0.72) {
-                state.respawnPos.set(state.position.x, groundY + 0.6, state.position.z);
-              }
-            }
-          }
-        }
-        // Walkable Rope Bridges between islands & satellite islets!
-        if (bridgeSegs) {
-          for (const br of bridgeSegs) {
-            const abX = br.b.x - br.a.x;
-            const abZ = br.b.z - br.a.z;
-            const lenSq = abX * abX + abZ * abZ;
-            const t = Math.max(0, Math.min(1, ((state.position.x - br.a.x) * abX + (state.position.z - br.a.z) * abZ) / lenSq));
-            const cx = br.a.x + abX * t;
-            const cz = br.a.z + abZ * t;
-            if (Math.hypot(state.position.x - cx, state.position.z - cz) < 1.35) {
-              const bridgeY = br.a.y + (br.b.y - br.a.y) * t - Math.sin(t * Math.PI) * br.sag + 0.08;
-              if (bridgeY <= state.position.y + 0.6 && bridgeY > shadowY) shadowY = bridgeY;
-              if (state.velocity.y <= 0 && prevY >= bridgeY - 0.9 && state.position.y <= bridgeY + 0.22) {
-                state.position.y = bridgeY;
-                state.velocity.y = 0;
-                state.grounded = true;
-                state.jumpsLeft = 2;
-              }
-            }
+        const floor=strollFloor(terrainConfig,state.position,prevY+(wasGrounded?1.45:0.52));
+        shadowY=floor.y;
+        if(state.velocity.y<=0 && state.position.y<=floor.y+(wasGrounded?1.45:0.24)){
+          if(!wasGrounded && state.velocity.y< -7) sound.playLand();
+          state.position.y=floor.y;
+          state.velocity.y=0;
+          state.grounded=true;
+          state.jumpsLeft=2;
+          const s=floor.island;
+          if(floor.bridge){
+            state.respawnPos.copy(floor.bridge);
+            state.respawnPos.y+=0.6;
+          } else if(s && Math.hypot(state.position.x-s.x,state.position.z-s.z)<s.radius*.8){
+            state.respawnPos.copy(state.position);
+            state.respawnPos.y+=0.6;
           }
         }
       }
@@ -1141,7 +1119,6 @@ export function createRunner(scene, textures) {
           if (state.position.distanceTo(c.group.position) < 2.2) {
             c.collected = true;
             c.group.visible = false;
-            state.dashCooldown = 0;
             if (onEvent) onEvent('crystal', c);
           }
         }
@@ -1152,7 +1129,10 @@ export function createRunner(scene, textures) {
       }
 
       // Fall recovery (works cleanly in both Parkour and Island Stroll!)
-      if (state.position.y < state.respawnPos.y - 28 || state.position.y < -35) {
+      const dropLimit=terrainConfig?10:28;
+      const flying=terrainConfig && dashing && input.dash;
+      const landing=terrainConfig && Number.isFinite(shadowY) && shadowY<=state.position.y;
+      if ((!flying && !landing && state.position.y < state.respawnPos.y-dropLimit) || state.position.y < -35) {
         state.falls += 1;
         sound.playRespawn();
         resetToCheckpoint();
