@@ -49,11 +49,11 @@ test('all 462 walks between 22 destinations finish without falling',()=>{
 const course=createParkourCourse(scene,new Proxy({},{get:()=>new THREE.Texture()}));
 course.setVisible(true);
 test('stage numbers and collectible locations are distinct',()=>{
-  assert.equal(course.platforms.length,173);
-  assert.equal(course.totalCheckpoints,24);
-  assert.equal(course.totalCrystals,76);
-  assert.equal(course.stageNames.length,24);
-  assert.equal(new Set(course.crystals.map(c=>c.pos.toArray().join(','))).size,76);
+  assert.ok(course.platforms.length>300);
+  assert.equal(course.totalCheckpoints,48);
+  assert.ok(course.totalCrystals>120);
+  assert.equal(course.stageNames.length,48);
+  assert.equal(new Set(course.crystals.map(c=>c.pos.toArray().join(','))).size,course.totalCrystals);
   for(const [i,cp] of course.checkpoints.entries()) assert.equal(cp.index,i);
 });
 

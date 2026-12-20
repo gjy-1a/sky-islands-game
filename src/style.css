@@ -1290,10 +1290,32 @@ button:disabled { cursor: default; }
 #island-list.training .current { color:#ffdf99; border-color:#e4ba6f; background:#64482166; }
 @media(max-height:370px){ #island-list.training {grid-template-columns:repeat(4,minmax(0,1fr));} #island-list.training button {font-size:12px;} }
 
-#chapters:not([hidden]) { display:flex; justify-content:center; gap:8px; margin:2px 0 6px; }
-#chapters button { border:1px solid #93c1ce6b; background:#172b42; color:#c5e3eb; border-radius:16px; font-size:12px; min-height:32px; padding:3px 14px; cursor:pointer; }
+#chapters:not([hidden]) { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin:2px 0 6px; }
+#chapters button { border:1px solid #93c1ce6b; background:#172b42; color:#c5e3eb; border-radius:16px; font-size:12px; min-height:31px; padding:3px 11px; cursor:pointer; }
 #chapters [aria-pressed=true] { color:#172b42; background:#ffda96; }
+#chapters #endless-btn { color:#f6c8ff; border-color:#c08eff99; background:#3a205799; }
+#chapters #endless-btn[aria-pressed=true] { color:#231136; background:linear-gradient(115deg,#f0b6ff,#ffd48d); border-color:#fff2c6; }
 #chapters #formal-run { color:#8af5da; }
+.difficulty-badge {
+  --tier-color: #9ee8ff;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 10px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: .04em;
+  color: var(--tier-color);
+  background: rgba(14, 24, 38, 0.72);
+  border: 1px solid color-mix(in srgb, var(--tier-color) 55%, transparent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.touch .difficulty-badge {
+  position: fixed;
+  left: calc(var(--edge-l) + clamp(72px,23vh,110px) + 5px);
+  top: calc(var(--edge-t) + 86px);
+  background: #0a2139bd;
+  font-size: 10.5px;
+  padding: 4px 8px;
+}
 #island-list.training { grid-template-columns:repeat(4,minmax(0,1fr)); }
-@media(max-width:680px){ #island-list.training button { font-size:11px; padding:2px; } }
-@media(max-height:360px){ #island-list.training button {height:34px;} }
+#island-list.training button { border-left: 3px solid var(--tier-color, #93c1ce6b); }
+@media(max-width:680px){ #island-list.training button { font-size:11px; padding:2px 4px; } }
+@media(max-height:360px){ #island-list.training button {height:34px;} .difficulty-badge { padding: 3px 8px; font-size: 10px; } }

@@ -43,12 +43,22 @@ export function readProgress(data, world, objects, course) {
   const pose = Array.isArray(flight) && flight.length === 4 && flight.every(Number.isFinite)
     && Math.abs(flight[0]) < 600 && flight[1] > -65 && flight[1] < 400 &&
        Math.abs(flight[2]) < 600 && Math.abs(flight[3]) < 1e5 ? flight : null;
+  const endlessRaw = data?.endless;
+  const endless = endlessRaw && Number.isInteger(endlessRaw.wave) && endlessRaw.wave >= 1
+    ? {
+        wave: endlessRaw.wave,
+        time: elapsed(endlessRaw.time),
+        falls: Math.floor(elapsed(endlessRaw.falls)),
+        crystals: Math.floor(elapsed(endlessRaw.crystals)),
+      }
+    : null;
   return {
     pose,
     beacons: lit.length,
     crystals: restoreItems(objects.crystals, data?.crystals),
     lotuses: restoreItems(objects.lotuses, data?.lotuses),
     time: elapsed(data?.time),
+    endless,
     run: {
       checkpoint: cp,
       falls: Math.floor(elapsed(run?.falls)),

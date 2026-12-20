@@ -1001,7 +1001,7 @@ export function createRunner(scene, textures) {
               state.grounded = true;
               state.jumpsLeft = 2;
               state.standingPlat = p;
-              if (p.type === 'crumble' && p.crumbleState === 'solid') {
+              if ((p.crumbleOnStep || p.type === 'crumble') && p.crumbleState === 'solid') {
                 p.crumbleState = 'shaking';
                 p.crumbleTimer = 0;
               }
@@ -1116,7 +1116,7 @@ export function createRunner(scene, textures) {
           if (!cp.activated && state.position.distanceTo(cp.pos) < 4.6) {
             cp.activated = true;
             cp.orbMat.color.set('#fff1c2');
-            cp.orbMat.emissive.set('#ffaa33');
+            cp.orbMat.emissive.set(cp.endless ? '#d47cff' : '#ffaa33');
             cp.orbMat.emissiveIntensity = 1.65;
             if (cp.index >= state.checkpointIndex) {
               state.respawnPos.copy(cp.pos).add(new THREE.Vector3(0, 0.8, 0));

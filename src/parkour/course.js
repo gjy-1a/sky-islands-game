@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { FORMAL_STAGE_COUNT, getStageDifficulty } from './difficulty.js';
+import { EXPANSION_STAGE_NAMES, buildFormalExpansion, buildEndlessWave } from './generator.js';
 
-// Handcrafted Sky Parkour Course: "天穹试炼" (Sky Trials)
-// Expanded with Stage Titles, Wind Boost Strips ("疾风流带"), and Aether Grapple Orbs ("牵星灵珠")!
+// Sky Parkour Course: "天穹试炼" (Sky Trials)
+// 48 escalating handcrafted/structured stages across 4 chapters + infinite Endless Ascent ("无尽天阶")!
 
 export const STAGE_NAMES = [
   '一 · 云阶初登',
@@ -28,7 +30,10 @@ export const STAGE_NAMES = [
   '二十二 · 踏雪无痕',
   '二十三 · 云霄接力',
   '二十四 · 星穹绝顶',
+  ...EXPANSION_STAGE_NAMES,
 ];
+
+export { FORMAL_STAGE_COUNT };
 
 export function createParkourCourse(scene, textures) {
   const root = new THREE.Group();
@@ -78,28 +83,118 @@ export function createParkourCourse(scene, textures) {
     emissive: '#4d140c',
     emissiveIntensity: 0.25,
   });
+  const blinkMatBase = new THREE.MeshStandardMaterial({
+    color: '#7ef0ff',
+    emissive: '#3b4fd6',
+    emissiveIntensity: 0.72,
+    roughness: 0.22,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 1,
+  });
+  const blinkTrimMat = new THREE.MeshStandardMaterial({
+    color: '#c9a6ff',
+    emissive: '#6e3fd4',
+    emissiveIntensity: 0.55,
+    roughness: 0.3,
+    metalness: 0.5,
+  });
+  const movingCrumbleMatBase = new THREE.MeshStandardMaterial({
+    color: '#b65b36',
+    map: textures.woodMap,
+    normalMap: textures.woodNormal,
+    roughness: 0.72,
+    emissive: '#4a170a',
+    emissiveIntensity: 0.22,
+  });
+  const sweeperUpperMat = new THREE.MeshStandardMaterial({
+    color: '#d45bff',
+    roughness: 0.36,
+    metalness: 0.42,
+    emissive: '#5a1b7a',
+    emissiveIntensity: 0.45,
+  });
+  const undersideMat = new THREE.MeshStandardMaterial({
+    color: '#6b645c',
+    roughness: 0.94,
+    flatShading: true,
+  });
+  const trackGeo = new THREE.TorusGeometry(1, 0.025, 5, 48);
+  const trackMat = new THREE.MeshBasicMaterial({ color: '#8cfff6', transparent: true, opacity: 0.68 });
+  const helixTrackMat = new THREE.MeshBasicMaterial({ color: '#d6a4ff', transparent: true, opacity: 0.72 });
 
-  const platforms = [];
-  const sweepers = [];
-  const pendulums = [];
-  const checkpoints = [];
-  const crystals = [];
-  const boostStrips = [];
-  const grappleOrbs = [];
+  const formalRoot = new THREE.Group();
+  const endlessRoot = new THREE.Group();
+  endlessRoot.visible = false;
+  root.add(formalRoot, endlessRoot);
+
+  const formalState = {
+    parent: formalRoot,
+    platforms: [],
+    sweepers: [],
+    pendulums: [],
+    checkpoints: [],
+    crystals: [],
+    boostStrips: [],
+    grappleOrbs: [],
+  };
+
+  let target = formalState;
+  let endlessMode = false;
+  let endlessChunks = new Map();
+  let endlessActive = {
+    platforms: [],
+    sweepers: [],
+    pendulums: [],
+    checkpoints: [],
+    crystals: [],
+    boostStrips: [],
+    grappleOrbs: [],
+  };
+  let endlessCursor = { x: 0, y: 268, z: 0, halfD: 4.5 };
+  let endlessStartWave = 1;
+  let endlessMaxBuiltWave = 0;
+
+  // Backward-compatible local aliases used during formal construction
+  const platforms = formalState.platforms;
+  const sweepers = formalState.sweepers;
+  const pendulums = formalState.pendulums;
+  const checkpoints = formalState.checkpoints;
+  const crystals = formalState.crystals;
+  const boostStrips = formalState.boostStrips;
+  const grappleOrbs = formalState.grappleOrbs;
 
   function addPlatform({
     x, y, z, w, h = 1.4, d,
     type = 'stone',
-    moveAxis = null, moveAmp = 0, moveSpeed = 1.0, movePhase = 0,
+    moveAxis = null, moveAmp = 0, moveAmpY = 0, moveSpeed = 1.0, movePhase = 0,
     bouncePower = 24,
     checkpointIndex = -1,
     hasUnderside = false,
+    crumbleOnStep = false,
+    crumbleShake = null,
+    crumbleRespawn = null,
+    blinkPeriod = 3.2,
+    blinkDuty = 0.56,
+    blinkWarn = 0.55,
+    blinkPhase = 0,
+    stageNum = null,
+    stageNameOverride = null,
+    wave = null,
+    endless = false,
   }) {
     const g = new THREE.Group();
     g.position.set(x, y, z);
 
+    const canCrumble = type === 'crumble' || crumbleOnStep;
+    const isBlink = type === 'blink';
+    const currentCpIdx = checkpointIndex >= 0 ? checkpointIndex : Math.max(0, target.checkpoints.length - 1);
+    const autoDiff = getStageDifficulty(stageNum || currentCpIdx + 1, endless);
+
     const mat =
+      isBlink ? blinkMatBase.clone() :
       type === 'crumble' ? crumbleMatBase.clone() :
+      type === 'moving' && crumbleOnStep ? movingCrumbleMatBase.clone() :
       type === 'moving' ? woodMat :
       stoneMat;
 
@@ -109,11 +204,15 @@ export function createParkourCourse(scene, textures) {
     g.add(topBlock);
 
     if (type !== 'moving') {
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.22, d + 0.16), type === 'crumble' ? hazardStoneMat : brassMat);
+      const trimMat = isBlink ? blinkTrimMat : type === 'crumble' ? hazardStoneMat : brassMat;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.22, d + 0.16), trimMat);
       trim.position.y = h * 0.5 - 0.18;
       g.add(trim);
     } else {
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.24, d + 0.18), brassMat);
+      const rim = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.18, 0.24, d + 0.18),
+        crumbleOnStep ? hazardStoneMat : brassMat
+      );
       rim.position.y = 0;
       g.add(rim);
     }
@@ -121,10 +220,7 @@ export function createParkourCourse(scene, textures) {
     if (hasUnderside) {
       const coneR = Math.min(w, d) * 0.45;
       const coneH = Math.min(8.5, Math.max(2.6, Math.min(w, d) * 0.72));
-      const under = new THREE.Mesh(
-        new THREE.ConeGeometry(coneR, coneH, 6),
-        new THREE.MeshStandardMaterial({ color: '#6b645c', roughness: 0.94, flatShading: true })
-      );
+      const under = new THREE.Mesh(new THREE.ConeGeometry(coneR, coneH, 6), undersideMat);
       under.rotation.x = Math.PI;
       under.position.y = -h * 0.5 - coneH * 0.5 + 0.15;
       g.add(under);
@@ -166,6 +262,7 @@ export function createParkourCourse(scene, textures) {
       g.add(glow);
     }
 
+    let cpObj = null;
     // Open twin-pillar shrine gate
     if (type === 'checkpoint') {
       const pillarH = 4.6;
@@ -176,7 +273,7 @@ export function createParkourCourse(scene, textures) {
       pR.position.x = w * 0.44;
       g.add(pL, pR);
 
-      const capL = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.44, 0.42, 6), brassMat);
+      const capL = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.44, 0.42, 6), endless ? blinkTrimMat : brassMat);
       capL.position.set(-w * 0.44, h * 0.5 + pillarH + 0.2, 0);
       const capR = capL.clone();
       capR.position.x = w * 0.44;
@@ -184,7 +281,7 @@ export function createParkourCourse(scene, textures) {
 
       const orbMat = new THREE.MeshStandardMaterial({
         color: '#9db6c4',
-        emissive: '#2c5b75',
+        emissive: endless ? '#602e88' : '#2c5b75',
         emissiveIntensity: 0.6,
         roughness: 0.2,
       });
@@ -195,17 +292,21 @@ export function createParkourCourse(scene, textures) {
       orbMirror.position.set(w * 0.44, h * 0.5 + pillarH + 0.95, 0);
       g.add(orbMirror);
 
-      checkpoints.push({
+      const activatedInitial = endless ? wave === endlessStartWave : checkpointIndex === 0;
+      cpObj = {
         index: checkpointIndex,
-        stageName: STAGE_NAMES[checkpointIndex] || `阶段 ${checkpointIndex + 1}`,
+        wave,
+        endless,
+        stageName: stageNameOverride || STAGE_NAMES[checkpointIndex] || `阶段 ${checkpointIndex + 1}`,
         pos: new THREE.Vector3(x, y + h * 0.5 + 0.05, z),
         orb,
         orbMat,
-        activated: checkpointIndex === 0,
-      });
-      if (checkpointIndex === 0) {
+        activated: activatedInitial,
+      };
+      target.checkpoints.push(cpObj);
+      if (activatedInitial) {
         orbMat.color.set('#fff1c2');
-        orbMat.emissive.set('#ffaa33');
+        orbMat.emissive.set(endless ? '#d47cff' : '#ffaa33');
         orbMat.emissiveIntensity = 1.65;
       }
     }
@@ -252,7 +353,7 @@ export function createParkourCourse(scene, textures) {
       g.add(beam);
     }
 
-    root.add(g);
+    target.parent.add(g);
 
     const plat = {
       group: g,
@@ -263,14 +364,24 @@ export function createParkourCourse(scene, textures) {
       x, y, z,
       dx: 0, dy: 0, dz: 0,
       w, h, d,
-      moveAxis, moveAmp, moveSpeed, movePhase,
+      moveAxis, moveAmp, moveAmpY, moveSpeed, movePhase,
       bouncePower,
       padRing,
+      crumbleOnStep: canCrumble,
+      crumbleShake: crumbleShake ?? autoDiff.crumbleShake,
+      crumbleRespawn: crumbleRespawn ?? autoDiff.crumbleRespawn,
       crumbleState: 'solid',
       crumbleTimer: 0,
+      blinkPeriod,
+      blinkDuty,
+      blinkOn: blinkPeriod * blinkDuty,
+      blinkWarn,
+      blinkPhase,
+      blinkPhased: false,
       solid: true,
+      cpObj,
     };
-    platforms.push(plat);
+    target.platforms.push(plat);
     return plat;
   }
 
@@ -305,8 +416,8 @@ export function createParkourCourse(scene, textures) {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
     plane.rotation.x = -Math.PI / 2;
     plane.position.set(x, y + 0.04, z);
-    root.add(plane);
-    boostStrips.push({ x, y, z, w, d, mat });
+    target.parent.add(plane);
+    target.boostStrips.push({ x, y, z, w, d, mat });
   }
 
   function addGrappleOrb({ x, y, z }) {
@@ -350,31 +461,34 @@ export function createParkourCourse(scene, textures) {
     halo.scale.set(5.2, 5.2, 1);
     g.add(halo);
 
-    root.add(g);
-    grappleOrbs.push({ group: g, core, ring1, ring2, pos: new THREE.Vector3(x, y, z) });
+    target.parent.add(g);
+    target.grappleOrbs.push({ group: g, core, ring1, ring2, pos: new THREE.Vector3(x, y, z) });
   }
 
-  function addSweeper({ x, y, z, armLength = 5.4, speed = 1.65, phase = 0 }) {
+  function addSweeper({ x, y, z, armLength = 5.4, speed = 1.65, phase = 0, upper = false }) {
     const g = new THREE.Group();
     g.position.set(x, y, z);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.8, 10), brassMat);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(upper ? 0.34 : 0.45, upper ? 0.38 : 0.55, upper ? 1.0 : 1.8, 10), brassMat);
     g.add(hub);
 
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, armLength * 2, 10), hazardStoneMat);
+    const bar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.26, 0.26, armLength * 2, 10),
+      upper ? sweeperUpperMat : hazardStoneMat
+    );
     bar.rotation.z = Math.PI / 2;
     bar.position.y = 0.2;
     bar.castShadow = true;
     g.add(bar);
 
-    const capL = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), brassMat);
+    const capL = new THREE.Mesh(new THREE.SphereGeometry(0.4, 8, 8), brassMat);
     capL.position.set(-armLength, 0.2, 0);
     const capR = capL.clone();
     capR.position.x = armLength;
     g.add(capL, capR);
 
     g.rotation.y = phase;
-    root.add(g);
-    sweepers.push({ group: g, x, y: y + 0.2, z, armLength, speed, angle: phase });
+    target.parent.add(g);
+    target.sweepers.push({ group: g, x, y: y + 0.2, z, armLength, speed, angle: phase });
   }
 
   function addPendulum({ x, pivotY, z, chainLen = 8.0, maxAngle = 0.68, speed = 1.6, phase = 0, blockW = 2.6 }) {
@@ -397,8 +511,8 @@ export function createParkourCourse(scene, textures) {
     trim.position.y = -chainLen;
     pivot.add(trim);
 
-    root.add(pivot);
-    pendulums.push({ pivot, x, pivotY, z, chainLen, maxAngle, speed, phase, angle: 0, blockW, blockH: 2.2, blockD: 1.8 });
+    target.parent.add(pivot);
+    target.pendulums.push({ pivot, x, pivotY, z, chainLen, maxAngle, speed, phase, angle: 0, blockW, blockH: 2.2, blockD: 1.8 });
   }
 
   const crystalGeo = new THREE.OctahedronGeometry(0.65, 0);
@@ -428,8 +542,8 @@ export function createParkourCourse(scene, textures) {
     );
     halo.scale.set(3.2, 3.2, 1);
     g.add(halo);
-    root.add(g);
-    crystals.push({ group: g, mesh, baseY: y, phase: idx * 0.6, collected: false, pos: new THREE.Vector3(x, y, z) });
+    target.parent.add(g);
+    target.crystals.push({ group: g, mesh, baseY: y, phase: idx * 0.6, collected: false, pos: new THREE.Vector3(x, y, z) });
   }
 
   // ===== HANDCRAFTED 24-STAGE SKY PARKOUR LAYOUT =====
@@ -505,12 +619,19 @@ export function createParkourCourse(scene, textures) {
   addCrystal(11.5, 93.0, -161.2, 17);
   addPlatform({ x: 11.5, y: 94.5, z: -167.5, w: 6.4, d: 5.6, type: 'stone', hasUnderside: true });
   // The original summit now opens onto seven more trials.
-  const gate=(x,y,z)=>addPlatform({x,y,z,w:10,d:9,type:'checkpoint',
-    checkpointIndex:checkpoints.length,hasUnderside:true});
+  const gate=(x,y,z,meta={})=>addPlatform({
+    x,y,z,w:10,d:9,type:'checkpoint',
+    checkpointIndex:meta.wave!=null?meta.wave-1:target.checkpoints.length,
+    hasUnderside:true,
+    stageNum:meta.stageNum||null,
+    stageNameOverride:meta.title||null,
+    wave:meta.wave??null,
+    endless:meta.endless===true,
+  });
   const tile=(x,y,z,type='stone',w=5,d=5,opts={})=>addPlatform({x,y,z,w,d,type,...opts});
-  const gem=(x,y,z)=>addCrystal(x,y,z,crystals.length);
-  const shuttle=(x,y,z,amp,speed,phase=0,axis='x')=>
-    tile(x,y,z,'moving',5.4,4.8,{moveAxis:axis,moveAmp:amp,moveSpeed:speed,movePhase:phase});
+  const gem=(x,y,z)=>addCrystal(x,y,z,target.crystals.length);
+  const shuttle=(x,y,z,amp,speed,phase=0,axis='x',opts={})=>
+    tile(x,y,z,'moving',opts.w??5.4,opts.d??4.8,{moveAxis:axis,moveAmp:amp,moveSpeed:speed,movePhase:phase,...opts});
   const drum=(x,y,z,speed)=>{
     tile(x,y,z,'stone',9,8,{hasUnderside:true});
     addSweeper({x,y:y+1.4,z,armLength:4.3,speed});
@@ -577,26 +698,40 @@ export function createParkourCourse(scene, textures) {
   drum(0,161,-633,-2.8); gem(0,164,-633);
   // Chapters 13–24. The old summit becomes a checkpoint. The new
   // orbital ferries trace their route over a fixed luminous ring.
-  const trackGeo=new THREE.TorusGeometry(1,.025,5,48);
-  const trackMat=new THREE.MeshBasicMaterial({color:'#8cfff6',transparent:true,opacity:.68});
-  function orbit(x,y,z,radius,speed,phase=0){
-    const ring=new THREE.Mesh(trackGeo,trackMat);
+  function orbit(x, y, z, radius, speed, phase = 0, opts = {}) {
+    const ring = new THREE.Mesh(trackGeo, trackMat);
     ring.scale.setScalar(radius);
-    ring.rotation.x=Math.PI/2;
-    ring.position.set(x,y-.85,z);
-    root.add(ring);
-    shuttle(x,y,z,radius,speed,phase,'orbit');
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(x, y - 0.85, z);
+    target.parent.add(ring);
+    shuttle(x, y, z, radius, speed, phase, 'orbit', opts);
   }
-  function hammer(x,y,z,speed,phase=0){
-    addPendulum({x,z,pivotY:y+10,chainLen:7.7,maxAngle:.89,speed,phase});
+  function helix(x, y, z, radius, ampY, speed, phase = 0, opts = {}) {
+    const ring = new THREE.Mesh(trackGeo, helixTrackMat);
+    ring.scale.setScalar(radius);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(x, y - 0.85, z);
+    target.parent.add(ring);
+    shuttle(x, y, z, radius, speed, phase, 'helix', { moveAmpY: ampY, ...opts });
   }
-  function hook(x,y,z){
-    addGrappleOrb({x,y,z});
-    gem(x,y+.6,z);
+  function hammer(x, y, z, speed, phase = 0, maxAngle = 0.89, blockW = 2.6) {
+    addPendulum({ x, z, pivotY: y + 10, chainLen: 7.7, maxAngle, speed, phase, blockW });
   }
-  function sprint(x,y,z){
-    tile(x,y,z,'stone',5.4,18);
-    addBoostStrip({x,y:y+.7,z,w:3.8,d:16});
+  function hook(x, y, z) {
+    addGrappleOrb({ x, y, z });
+    gem(x, y + 0.6, z);
+  }
+  function sprint(x, y, z, w = 5.4, d = 18) {
+    tile(x, y, z, 'stone', w, d);
+    addBoostStrip({ x, y: y + 0.7, z, w: Math.max(2.6, w - 1.6), d: Math.max(8, d - 2) });
+  }
+  function blink(x, y, z, w = 4.6, d = 4.6, opts = {}) {
+    return tile(x, y, z, 'blink', w, d, opts);
+  }
+  function twinDrum(x, y, z, speed1, speed2) {
+    tile(x, y, z, 'stone', 8.8, 8.2, { hasUnderside: true });
+    addSweeper({ x, y: y + 1.4, z, armLength: 4.3, speed: speed1, phase: 0 });
+    addSweeper({ x, y: y + 2.0, z, armLength: 4.0, speed: speed2, phase: Math.PI * 0.5, upper: true });
   }
 
   // 13. Descend a crescent of unstable steps, then reverse the turn.
@@ -720,27 +855,162 @@ export function createParkourCourse(scene, textures) {
   tile(-4,265,-1637,'stone',7,7);
   drum(-4,266,-1648,-3.1); gem(-4,269,-1648);
   tile(0,267,-1658,'crumble',4.4,4.4);
-  const goalPlat=tile(0,268,-1670,'goal',15,14,{hasUnderside:true});
-  const goalPos = new THREE.Vector3(goalPlat.x, goalPlat.y + goalPlat.h * 0.5 + 1.5, goalPlat.z - 1.5);
+  // Old Stage 24 summit becomes the broad launch stone opening into Chapters 3 & 4 (Stages 25–48).
+  tile(0,268,-1670,'stone',15,14,{hasUnderside:true});
+
+  const builderApi = {
+    gate,
+    goal: (x, y, z) => tile(x, y, z, 'goal', 15, 14, { hasUnderside: true }),
+    tile, gem, shuttle, orbit, helix, blink, drum, twinDrum, spring, hammer, hook, sprint,
+  };
+  const expansion = buildFormalExpansion(builderApi, { x: 0, y: 268, z: -1670, halfD: 7.0 });
+  const formalGoalPos = new THREE.Vector3(
+    expansion.goalPlat.x,
+    expansion.goalPlat.y + expansion.goalPlat.h * 0.5 + 1.5,
+    expansion.goalPlat.z - 1.5
+  );
 
   // Keep the distant course out of the mobile renderer. Section membership
   // uses the fixed layout, independent of each platform's animation phase.
-  const sections=new Map();
-  for(const piece of [...root.children]){
-    const section=Math.floor(-piece.position.z/60);
-    if(!sections.has(section)){
-      const group=new THREE.Group();
-      sections.set(section,group);
-      root.add(group);
+  const sections = new Map();
+  for (const piece of [...formalRoot.children]) {
+    const section = Math.floor(-piece.position.z / 60);
+    if (!sections.has(section)) {
+      const group = new THREE.Group();
+      sections.set(section, group);
+      formalRoot.add(group);
     }
     sections.get(section).add(piece);
   }
   scene.add(root);
 
+  function disposeObjectTree(group) {
+    const sharedMats = new Set([stoneMat, woodMat, brassMat, mossTrimMat, bouncePadMat, hazardStoneMat, blinkTrimMat, sweeperUpperMat, undersideMat, trackMat, helixTrackMat, crystalMat]);
+    const sharedGeos = new Set([trackGeo, crystalGeo]);
+    group.traverse((obj) => {
+      if (obj.geometry && !sharedGeos.has(obj.geometry)) obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!sharedMats.has(m)) m.dispose();
+        }
+      }
+    });
+  }
+
+  function rebuildEndlessFlatLists() {
+    endlessActive = {
+      platforms: [],
+      sweepers: [],
+      pendulums: [],
+      checkpoints: [],
+      crystals: [],
+      boostStrips: [],
+      grappleOrbs: [],
+    };
+    const sorted = [...endlessChunks.keys()].sort((a, b) => a - b);
+    for (const w of sorted) {
+      const c = endlessChunks.get(w);
+      endlessActive.platforms.push(...c.platforms);
+      endlessActive.sweepers.push(...c.sweepers);
+      endlessActive.pendulums.push(...c.pendulums);
+      endlessActive.checkpoints.push(...c.checkpoints);
+      endlessActive.crystals.push(...c.crystals);
+      endlessActive.boostStrips.push(...c.boostStrips);
+      endlessActive.grappleOrbs.push(...c.grappleOrbs);
+    }
+    endlessActive.checkpoints.sort((a, b) => a.wave - b.wave);
+  }
+
+  function spawnEndlessWave(wave) {
+    const chunkRoot = new THREE.Group();
+    endlessRoot.add(chunkRoot);
+    const chunk = {
+      wave,
+      root: chunkRoot,
+      parent: chunkRoot,
+      platforms: [],
+      sweepers: [],
+      pendulums: [],
+      checkpoints: [],
+      crystals: [],
+      boostStrips: [],
+      grappleOrbs: [],
+      minZ: 0,
+      maxZ: 0,
+      midZ: 0,
+    };
+    const prevTarget = target;
+    target = chunk;
+    const startZ = endlessCursor.z;
+    const res = buildEndlessWave(builderApi, endlessCursor, wave);
+    target = prevTarget;
+    endlessCursor = res.cursor;
+    chunk.maxZ = startZ;
+    chunk.minZ = endlessCursor.z;
+    chunk.midZ = (chunk.minZ + chunk.maxZ) * 0.5;
+    chunk.stageName = res.stageName;
+    endlessChunks.set(wave, chunk);
+    endlessMaxBuiltWave = Math.max(endlessMaxBuiltWave, wave);
+    return res;
+  }
+
+  function ensureEndlessAhead(currentWave) {
+    if (!endlessMode) return;
+    while (endlessMaxBuiltWave < currentWave + 2) {
+      spawnEndlessWave(endlessMaxBuiltWave + 1);
+    }
+    for (const [w, chunk] of [...endlessChunks.entries()]) {
+      if (w < currentWave - 1) {
+        endlessRoot.remove(chunk.root);
+        disposeObjectTree(chunk.root);
+        endlessChunks.delete(w);
+      }
+    }
+    rebuildEndlessFlatLists();
+  }
+
+  function enterEndless(startWave = 1) {
+    const wave = Math.max(1, Math.floor(startWave));
+    for (const chunk of endlessChunks.values()) {
+      endlessRoot.remove(chunk.root);
+      disposeObjectTree(chunk.root);
+    }
+    endlessChunks.clear();
+    endlessMode = true;
+    endlessStartWave = wave;
+    endlessMaxBuiltWave = wave - 1;
+    endlessCursor = { x: 0, y: 268, z: 0, halfD: 4.5 };
+    formalRoot.visible = false;
+    endlessRoot.visible = true;
+    for (let i = 0; i < 3; i++) spawnEndlessWave(wave + i);
+    rebuildEndlessFlatLists();
+    const startCp = endlessActive.checkpoints.find((cp) => cp.wave === wave) || endlessActive.checkpoints[0];
+    if (startCp) {
+      startCp.activated = true;
+      startCp.orbMat.color.set('#fff1c2');
+      startCp.orbMat.emissive.set('#d47cff');
+      startCp.orbMat.emissiveIntensity = 1.65;
+    }
+    return startCp;
+  }
+
+  function exitEndless() {
+    if (!endlessMode) return;
+    endlessMode = false;
+    formalRoot.visible = true;
+    endlessRoot.visible = false;
+  }
+
+  const activeLists = () => (endlessMode ? endlessActive : formalState);
+  const farGoal = new THREE.Vector3(0, 268, -1e9);
+
   function resetCourse(checkpoint = 0) {
-    for (const p of platforms) {
+    const lists = activeLists();
+    for (const p of lists.platforms) {
       p.crumbleState = 'solid';
       p.crumbleTimer = 0;
+      p.blinkPhased = false;
       p.solid = true;
       p.group.visible = true;
       p.group.position.set(p.baseX, p.baseY, p.baseZ);
@@ -749,15 +1019,22 @@ export function createParkourCourse(scene, textures) {
       if (p.type === 'crumble') {
         p.mat.emissive.set('#381e06');
         p.mat.emissiveIntensity = 0.08;
+      } else if (p.crumbleOnStep && p.type === 'moving') {
+        p.mat.emissive.set('#4a170a');
+        p.mat.emissiveIntensity = 0.22;
+      } else if (p.type === 'blink') {
+        p.mat.opacity = 1;
+        p.mat.emissive.set('#3b4fd6');
+        p.mat.emissiveIntensity = 0.72;
       }
     }
-    for (const cp of checkpoints) {
-      cp.activated = cp.index <= checkpoint;
+    for (const cp of lists.checkpoints) {
+      cp.activated = endlessMode ? cp.wave <= checkpoint : cp.index <= checkpoint;
       cp.orbMat.color.set(cp.activated ? '#fff1c2' : '#9db6c4');
-      cp.orbMat.emissive.set(cp.activated ? '#ffaa33' : '#2c5b75');
+      cp.orbMat.emissive.set(cp.activated ? (endlessMode ? '#d47cff' : '#ffaa33') : (endlessMode ? '#602e88' : '#2c5b75'));
       cp.orbMat.emissiveIntensity = cp.activated ? 1.65 : 0.55;
     }
-    for (const c of crystals) {
+    for (const c of lists.crystals) {
       c.collected = false;
       c.group.visible = true;
     }
@@ -765,56 +1042,99 @@ export function createParkourCourse(scene, textures) {
 
   return {
     root,
-    platforms,
-    sweepers,
-    pendulums,
-    checkpoints,
-    crystals,
-    boostStrips,
-    grappleOrbs,
-    goalPos,
+    get isEndless() { return endlessMode; },
+    get platforms() { return activeLists().platforms; },
+    get sweepers() { return activeLists().sweepers; },
+    get pendulums() { return activeLists().pendulums; },
+    get checkpoints() { return activeLists().checkpoints; },
+    get crystals() { return activeLists().crystals; },
+    get boostStrips() { return activeLists().boostStrips; },
+    get grappleOrbs() { return activeLists().grappleOrbs; },
+    get goalPos() { return endlessMode ? farGoal : formalGoalPos; },
     stageNames: STAGE_NAMES,
-    totalCheckpoints: checkpoints.length,
-    totalCrystals: crystals.length,
+    get totalCheckpoints() { return formalState.checkpoints.length; },
+    get totalCrystals() { return endlessMode ? endlessActive.crystals.length : formalState.crystals.length; },
+    enterEndless,
+    exitEndless,
+    ensureEndlessAhead,
+    getDifficulty(stageNumOrWave, endless = endlessMode) {
+      return getStageDifficulty(stageNumOrWave, endless);
+    },
     setVisible(v) {
       root.visible = v;
     },
     reset: resetCourse,
-    update(dt,elapsed,playerZ=48) {
-      for(const [i,group] of sections) group.visible=Math.abs(playerZ+i*60+30)<180;
+    update(dt, elapsed, playerZ = 48) {
+      if (endlessMode) {
+        for (const chunk of endlessChunks.values()) {
+          chunk.root.visible = Math.abs(playerZ - chunk.midZ) < 260;
+        }
+      } else {
+        for (const [i, group] of sections) {
+          group.visible = Math.abs(playerZ + i * 60 + 30) < 190;
+        }
+      }
       if (!root.visible) return;
+      const lists = activeLists();
+      const near = (z) => Math.abs(playerZ - z) < 210;
 
-      for (const bs of boostStrips) {
-        bs.mat.uniforms.uTime.value = elapsed;
+      for (const bs of lists.boostStrips) {
+        if (near(bs.z)) bs.mat.uniforms.uTime.value = elapsed;
       }
 
-      for (const go of grappleOrbs) {
+      for (const go of lists.grappleOrbs) {
+        if (!near(go.pos.z)) continue;
         go.core.rotation.y += dt * 2.2;
         go.ring1.rotation.y -= dt * 1.6;
         go.ring1.rotation.x += dt * 0.9;
         go.ring2.rotation.z += dt * 2.1;
       }
 
-      for (const p of platforms) {
+      for (const p of lists.platforms) {
+        if (!near(p.baseZ) && p.crumbleState === 'solid') continue;
         const prevX = p.x, prevY = p.y, prevZ = p.z;
 
         if (p.type === 'moving' && p.moveAxis) {
-          const phase=elapsed*p.moveSpeed+p.movePhase;
-          const offset=Math.sin(phase)*p.moveAmp;
-          p.x = p.baseX + (p.moveAxis==='x' || p.moveAxis==='orbit' ? offset : 0);
-          p.y = p.baseY + (p.moveAxis === 'y' ? offset : 0);
-          p.z = p.baseZ + (p.moveAxis==='orbit' ? Math.cos(phase)*p.moveAmp : p.moveAxis==='z' ? offset : 0);
+          const phase = elapsed * p.moveSpeed + p.movePhase;
+          const offset = Math.sin(phase) * p.moveAmp;
+          p.x = p.baseX + (p.moveAxis === 'x' || p.moveAxis === 'orbit' || p.moveAxis === 'helix' ? offset : 0);
+          p.y = p.baseY + (p.moveAxis === 'y' ? offset : p.moveAxis === 'helix' ? Math.sin(phase * 1.35) * (p.moveAmpY || 1.2) : 0);
+          p.z = p.baseZ + (p.moveAxis === 'orbit' || p.moveAxis === 'helix' ? Math.cos(phase) * p.moveAmp : p.moveAxis === 'z' ? offset : 0);
           p.group.position.set(p.x, p.y, p.z);
         }
 
-        if (p.type === 'crumble') {
+        if (p.type === 'blink') {
+          const u = (((elapsed + p.blinkPhase) % p.blinkPeriod) + p.blinkPeriod) % p.blinkPeriod;
+          if (u < p.blinkOn - p.blinkWarn) {
+            p.solid = true;
+            p.blinkPhased = false;
+            p.mat.opacity = 1;
+            p.mat.emissive.set('#3b4fd6');
+            p.mat.emissiveIntensity = 0.72;
+          } else if (u < p.blinkOn) {
+            p.solid = true;
+            p.blinkPhased = false;
+            p.mat.opacity = 0.62 + Math.sin(elapsed * 26) * 0.34;
+            p.mat.emissive.set('#d45bff');
+            p.mat.emissiveIntensity = 1.05;
+          } else {
+            p.solid = false;
+            p.blinkPhased = true;
+            p.mat.opacity = 0.14;
+            p.mat.emissive.set('#4b3d82');
+            p.mat.emissiveIntensity = 0.25;
+          }
+        }
+
+        if (p.crumbleOnStep) {
           if (p.crumbleState === 'shaking') {
             p.crumbleTimer += dt;
-            p.group.position.x = p.baseX + Math.sin(elapsed * 52) * 0.14;
-            p.group.position.z = p.baseZ + Math.cos(elapsed * 46) * 0.14;
+            p.group.position.x = p.x + Math.sin(elapsed * 52) * 0.14;
+            p.group.position.y = p.y;
+            p.group.position.z = p.z + Math.cos(elapsed * 46) * 0.14;
             p.mat.emissive.set('#ff6b2b');
-            p.mat.emissiveIntensity = 0.55;
-            if (p.crumbleTimer > 0.85) {
+            p.mat.emissiveIntensity = 0.58;
+            if (p.crumbleTimer > p.crumbleShake) {
               p.crumbleState = 'fallen';
               p.crumbleTimer = 0;
               p.solid = false;
@@ -822,14 +1142,14 @@ export function createParkourCourse(scene, textures) {
             }
           } else if (p.crumbleState === 'fallen') {
             p.crumbleTimer += dt;
-            if (p.crumbleTimer > 3.2) {
+            if (p.crumbleTimer > p.crumbleRespawn) {
               p.crumbleState = 'solid';
               p.crumbleTimer = 0;
               p.solid = true;
               p.group.visible = true;
-              p.group.position.set(p.baseX, p.baseY, p.baseZ);
-              p.mat.emissive.set('#381e06');
-              p.mat.emissiveIntensity = 0.08;
+              p.group.position.set(p.x, p.y, p.z);
+              p.mat.emissive.set(p.type === 'moving' ? '#4a170a' : '#381e06');
+              p.mat.emissiveIntensity = p.type === 'moving' ? 0.22 : 0.08;
             }
           }
         }
@@ -843,22 +1163,24 @@ export function createParkourCourse(scene, textures) {
         p.dz = p.z - prevZ;
       }
 
-      for (const s of sweepers) {
+      for (const s of lists.sweepers) {
+        if (!near(s.z)) continue;
         s.angle += s.speed * dt;
         s.group.rotation.y = s.angle;
       }
 
-      for (const pd of pendulums) {
+      for (const pd of lists.pendulums) {
+        if (!near(pd.z)) continue;
         pd.angle = Math.sin(elapsed * pd.speed + pd.phase) * pd.maxAngle;
         pd.pivot.rotation.z = pd.angle;
       }
 
-      for (const cp of checkpoints) {
-        cp.orb.rotation.y += dt * (cp.activated ? 2.6 : 0.9);
+      for (const cp of lists.checkpoints) {
+        if (near(cp.pos.z)) cp.orb.rotation.y += dt * (cp.activated ? 2.6 : 0.9);
       }
 
-      for (const c of crystals) {
-        if (c.collected) continue;
+      for (const c of lists.crystals) {
+        if (c.collected || !near(c.pos.z)) continue;
         c.group.position.y = c.baseY + Math.sin(elapsed * 2.4 + c.phase) * 0.35;
         c.mesh.rotation.y += dt * 1.8;
       }

@@ -20,6 +20,7 @@ export function createRecordsManager() {
     bestRingTrialTime: null,
     maxFlightCrystals: 0,
     maxParkourCrystals: 0,
+    bestEndlessStage: 0,
     maxLotuses: 0,
     achievements: {},
   };
@@ -28,12 +29,13 @@ export function createRecordsManager() {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if(parsed.courseLength!==STAGE_NAMES.length){
-        if(parsed.courseLength===12) parsed.legacyTwelveStageBest=parsed.bestParkourTime;
-        else parsed.legacyFiveStageBest=parsed.bestParkourTime;
-        parsed.bestParkourTime=null;
-        parsed.maxParkourCrystals=0;
-        parsed.courseLength=STAGE_NAMES.length;
+      if (parsed.courseLength !== STAGE_NAMES.length) {
+        if (parsed.courseLength === 24) parsed.legacyTwentyFourStageBest = parsed.bestParkourTime;
+        else if (parsed.courseLength === 12) parsed.legacyTwelveStageBest = parsed.bestParkourTime;
+        else parsed.legacyFiveStageBest = parsed.bestParkourTime;
+        parsed.bestParkourTime = null;
+        parsed.maxParkourCrystals = 0;
+        parsed.courseLength = STAGE_NAMES.length;
       }
       data = { ...data, ...parsed, achievements: { ...(parsed.achievements || {}) } };
     }
@@ -97,6 +99,16 @@ export function createRecordsManager() {
     }
   }
 
+  function recordEndlessStage(wave) {
+    const safeWave = Math.max(0, Math.floor(wave));
+    if (safeWave > (data.bestEndlessStage || 0)) {
+      data.bestEndlessStage = safeWave;
+      save();
+      return true;
+    }
+    return false;
+  }
+
   function gradeFlight(timeSec, crystals) {
     if (timeSec <= 150 && crystals >= 18) return 'S';
     if (timeSec <= 230 || crystals >= 12) return 'A';
@@ -104,8 +116,8 @@ export function createRecordsManager() {
   }
 
   function gradeParkour(timeSec, falls) {
-    if (timeSec <= 500 && falls <= 5) return 'S';
-    if (timeSec <= 800 && falls <= 15) return 'A';
+    if (timeSec <= 1050 && falls <= 12) return 'S';
+    if (timeSec <= 1700 && falls <= 30) return 'A';
     return 'B';
   }
 
@@ -124,6 +136,7 @@ export function createRecordsManager() {
     recordParkourWin,
     recordRingTrial,
     recordLotuses,
+    recordEndlessStage,
     gradeFlight,
     gradeParkour,
     gradeRingTrial,
