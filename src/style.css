@@ -1289,3 +1289,11 @@ button:disabled { cursor: default; }
 #island-list.training button { height:clamp(37px,10vh,52px); }
 #island-list.training .current { color:#ffdf99; border-color:#e4ba6f; background:#64482166; }
 @media(max-height:370px){ #island-list.training {grid-template-columns:repeat(4,minmax(0,1fr));} #island-list.training button {font-size:12px;} }
+
+#chapters:not([hidden]) { display:flex; justify-content:center; gap:8px; margin:2px 0 6px; }
+#chapters button { border:1px solid #93c1ce6b; background:#172b42; color:#c5e3eb; border-radius:16px; font-size:12px; min-height:32px; padding:3px 14px; cursor:pointer; }
+#chapters [aria-pressed=true] { color:#172b42; background:#ffda96; }
+#chapters #formal-run { color:#8af5da; }
+#island-list.training { grid-template-columns:repeat(4,minmax(0,1fr)); }
+@media(max-width:680px){ #island-list.training button { font-size:11px; padding:2px; } }
+@media(max-height:360px){ #island-list.training button {height:34px;} }

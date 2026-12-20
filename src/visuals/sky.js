@@ -314,7 +314,7 @@ export function createSkySystem(scene, textures, mobile = false) {
   sunLight.shadow.camera.bottom = -sBound;
   sunLight.shadow.bias = -0.0005;
   sunLight.shadow.normalBias = 0.08;
-  scene.add(sunLight);
+  scene.add(sunLight, sunLight.target);
 
   const hemiLight = new THREE.HemisphereLight('#9ec4ed', '#b69e82', 1.05);
   scene.add(hemiLight);
@@ -373,8 +373,8 @@ export function createSkySystem(scene, textures, mobile = false) {
       void main() {
         vUv = uv;
         vec3 pos = position;
-        vec2 nUv = pos.xz * 0.0085 + vec2(uTime * 0.012, uTime * 0.006);
-        vWorldXZ = pos.xz;
+        vWorldXZ = (modelMatrix * vec4(pos, 1.0)).xz;
+        vec2 nUv = vWorldXZ * 0.0085 + vec2(uTime * 0.012, uTime * 0.006);
         float billows = fbm(nUv) * 26.0 + fbm(nUv * 2.2 - uTime * 0.008) * 10.0;
         pos.y += billows - 12.0;
         vHeight = billows / 36.0;
@@ -766,6 +766,22 @@ export function createSkySystem(scene, textures, mobile = false) {
       godRayMat.uniforms.uTime.value = elapsed;
       applyBlend(Math.min(1, dt * 1.9));
       if (renderer) renderer.toneMappingExposure = current.exposure;
+
+      // The extended course runs past the original 1400 m sky dome. Follow
+      // the camera even on the first frame after jumping to a distant stage.
+      if(cameraPos){
+        skyMesh.position.copy(cameraPos);
+        stars.position.copy(cameraPos);
+        meteorLine.position.copy(cameraPos);
+        cloudSea.position.x=Math.round(cameraPos.x/25)*25;
+        cloudSea.position.z=Math.round(cameraPos.z/25)*25;
+        // Keep some parallax in distant banks while leaving the home islands fixed.
+        const farZ=Math.min(0,cameraPos.z+220);
+        cloudGroup.position.z=farZ*.96;
+        cloudGroup.position.y=Math.min(135,-farZ*.13);
+        sunLight.target.position.set(0,Math.max(0,cameraPos.y-90),Math.min(0,cameraPos.z+100));
+        sunLight.position.add(sunLight.target.position);
+      }
 
       // Orient volumetric sunbeam billboards toward camera horizontally while tilting toward sunDir
       if (cameraPos && godRayGroup.visible) {

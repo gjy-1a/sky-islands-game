@@ -673,6 +673,8 @@ export function createRunner(scene, textures) {
     velocity: new THREE.Vector3(0, 0, 0),
     yaw: 0,
     grounded: false,
+    gliding: false,
+    landingIsland: null,
     jumpsLeft: 2,
     coyoteTimer: 0,
     jumpBufferTimer: 0,
@@ -705,6 +707,8 @@ export function createRunner(scene, textures) {
 
   function resetToCheckpoint(pos = state.respawnPos) {
     state.position.copy(pos);
+    state.gliding=false;
+    state.landingIsland=null;
     state.queuedJump = state.queuedDash = state.queuedGrapple = state.lastJumpPressed = false;
     state.nearGrappleOrb = null;
     state.velocity.set(0, 0, 0);
@@ -885,6 +889,11 @@ export function createRunner(scene, textures) {
       }
 
       const dashing=state.dashTimer>0;
+      // A regular jump keeps its normal arc. Steer after dropping below the
+      // takeoff ledge to glide. Letting go brakes horizontal travel for landing.
+      state.gliding=Boolean(terrainConfig && manualMoving && !dashing &&
+        !state.grounded && state.velocity.y<0 && state.position.y<state.respawnPos.y-3.6);
+      state.landingIsland=null;
 
       if (dashing) {
         state.dashTimer = Math.max(0, state.dashTimer - dt);
@@ -908,7 +917,7 @@ export function createRunner(scene, textures) {
           }
         }
       } else {
-        const baseSpeed = (state.onBoostStrip ? 19.5 : input.boost ? 14.5 : 10.6) * Math.min(1, wishLen);
+        const baseSpeed = (state.gliding ? 19 : state.onBoostStrip ? 19.5 : input.boost ? 14.5 : 10.6) * Math.min(1, wishLen);
         const accel = state.grounded ? 14.0 : 8.5;
         state.velocity.x += (wishX * baseSpeed - state.velocity.x) * Math.min(1, dt * accel);
         state.velocity.z += (wishZ * baseSpeed - state.velocity.z) * Math.min(1, dt * accel);
@@ -948,7 +957,8 @@ export function createRunner(scene, textures) {
       // Gravity (suspended during dash burst!)
       if (!dashing) {
         state.velocity.y -= GRAVITY * dt;
-        if (state.velocity.y < -42) state.velocity.y = -42;
+        if(state.velocity.y>=0) state.gliding=false;
+        state.velocity.y=Math.max(state.velocity.y,state.gliding ? -4.8 : -42);
       }
 
       const prevY = state.position.y;
@@ -1014,8 +1024,10 @@ export function createRunner(scene, textures) {
       if (terrainConfig) {
         const floor=strollFloor(terrainConfig,state.position,prevY+(wasGrounded?1.45:0.52));
         shadowY=floor.y;
+        state.landingIsland=floor.bridge ? null : floor.island;
         if(state.velocity.y<=0 && state.position.y<=floor.y+(wasGrounded?1.45:0.24)){
           if(!wasGrounded && state.velocity.y< -7) sound.playLand();
+          state.gliding=false;
           state.position.y=floor.y;
           state.velocity.y=0;
           state.grounded=true;
@@ -1040,11 +1052,12 @@ export function createRunner(scene, textures) {
         dropShadow.scale.setScalar(s);
         shadowMat.opacity = Math.max(0.12, 0.46 - heightAbove * 0.02);
 
-        landingReticle.visible = heightAbove > 0.4 && heightAbove < 22;
+        const range=terrainConfig ? 85 : 22;
+        landingReticle.visible = heightAbove > 0.4 && heightAbove < range;
         if (landingReticle.visible) {
           landingReticle.position.set(state.position.x, shadowY + 0.08, state.position.z);
-          landingReticle.scale.setScalar(0.85 + Math.sin(elapsed * 8) * 0.08);
-          reticleMat.opacity = Math.min(0.75, heightAbove * 0.14) * (1 - heightAbove / 24);
+          landingReticle.scale.setScalar(0.85 + Math.sin(elapsed * 8) * 0.08 + (terrainConfig ? heightAbove*.045 : 0));
+          reticleMat.opacity = Math.min(0.75, heightAbove * 0.14) * (1 - heightAbove / (range+2));
         }
       } else {
         dropShadow.visible = false;
@@ -1128,11 +1141,10 @@ export function createRunner(scene, textures) {
         }
       }
 
-      // Fall recovery (works cleanly in both Parkour and Island Stroll!)
-      const dropLimit=terrainConfig?10:28;
-      const flying=terrainConfig && dashing && input.dash;
-      const landing=terrainConfig && Number.isFinite(shadowY) && shadowY<=state.position.y;
-      if ((!flying && !landing && state.position.y < state.respawnPos.y-dropLimit) || state.position.y < -35) {
+      // Stroll uses a world-space boundary below the lowest island. Never
+      // reset mid-flight just because the player left a high ledge.
+      const rescueY=terrainConfig ? -35 : Math.max(-35,state.respawnPos.y-28);
+      if (state.position.y < rescueY) {
         state.falls += 1;
         sound.playRespawn();
         resetToCheckpoint();

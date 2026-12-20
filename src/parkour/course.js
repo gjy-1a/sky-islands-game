@@ -15,7 +15,19 @@ export const STAGE_NAMES = [
   '九 · 钟摆疾驰',
   '十 · 双星飞渡',
   '十一 · 潮汐浮舟',
-  '十二 · 天门终试',
+  '十二 · 天门试炼',
+  '十三 · 月牙栈道',
+  '十四 · 星环渡船',
+  '十五 · 双锤长廊',
+  '十六 · 三叠云泉',
+  '十七 · 浮沉曲径',
+  '十八 · 连星引渡',
+  '十九 · 北风擂台',
+  '二十 · 逆转星轨',
+  '二十一 · 飞流急弯',
+  '二十二 · 踏雪无痕',
+  '二十三 · 云霄接力',
+  '二十四 · 星穹绝顶',
 ];
 
 export function createParkourCourse(scene, textures) {
@@ -420,7 +432,7 @@ export function createParkourCourse(scene, textures) {
     crystals.push({ group: g, mesh, baseY: y, phase: idx * 0.6, collected: false, pos: new THREE.Vector3(x, y, z) });
   }
 
-  // ===== HANDCRAFTED 12-STAGE SKY PARKOUR LAYOUT =====
+  // ===== HANDCRAFTED 24-STAGE SKY PARKOUR LAYOUT =====
 
   // Stage 1: Floating Sky Stairs ("云阶初登")
   addPlatform({ x: 0, y: 42, z: 48, w: 10, d: 10, type: 'checkpoint', checkpointIndex: 0, hasUnderside: true });
@@ -563,9 +575,156 @@ export function createParkourCourse(scene, textures) {
   addGrappleOrb({x:0,y:163,z:-614}); gem(0,163.5,-614);
   tile(0,160,-623,'stone',6,7);
   drum(0,161,-633,-2.8); gem(0,164,-633);
-  const goalPlat=tile(0,162,-645,'goal',14,13,{hasUnderside:true});
+  // Chapters 13–24. The old summit becomes a checkpoint. The new
+  // orbital ferries trace their route over a fixed luminous ring.
+  const trackGeo=new THREE.TorusGeometry(1,.025,5,48);
+  const trackMat=new THREE.MeshBasicMaterial({color:'#8cfff6',transparent:true,opacity:.68});
+  function orbit(x,y,z,radius,speed,phase=0){
+    const ring=new THREE.Mesh(trackGeo,trackMat);
+    ring.scale.setScalar(radius);
+    ring.rotation.x=Math.PI/2;
+    ring.position.set(x,y-.85,z);
+    root.add(ring);
+    shuttle(x,y,z,radius,speed,phase,'orbit');
+  }
+  function hammer(x,y,z,speed,phase=0){
+    addPendulum({x,z,pivotY:y+10,chainLen:7.7,maxAngle:.89,speed,phase});
+  }
+  function hook(x,y,z){
+    addGrappleOrb({x,y,z});
+    gem(x,y+.6,z);
+  }
+  function sprint(x,y,z){
+    tile(x,y,z,'stone',5.4,18);
+    addBoostStrip({x,y:y+.7,z,w:3.8,d:16});
+  }
+
+  // 13. Descend a crescent of unstable steps, then reverse the turn.
+  gate(0,162,-645);
+  const crescent=[-5,-10,-13,-13,-10,-5,0];
+  crescent.forEach((x,i)=>{
+    const y=161-i*1.4,z=-655-9*i;
+    tile(x,y,z,i%3===0?'stone':'crumble',4.8,5);
+    if(i%3===1||i===6) gem(x,y+2.4,z);
+  });
+
+  // 14. Coast from one orbit into the next at their closest approach.
+  gate(4,153,-719);
+  orbit(4,154,-730,2.7,1.25);
+  tile(1,155,-740,'stone',6,6);
+  orbit(-2,156,-750,3,-1.45,Math.PI);
+  orbit(-5,156,-760,3,1.45);
+  tile(-8,157,-770,'crumble');
+  orbit(-8,158,-780,2.8,-1.65);
+  gem(1,157.4,-740); gem(-4,159,-755); gem(-8,159.5,-770);
+
+  // 15. A metered run through two pairs of swinging gates.
+  gate(-8,159,-791);
+  for(let i=0;i<2;i++){
+    const x=-8+5*i,z=-805-33*i;
+    sprint(x,159,z);
+    hammer(x,159,z+4,2.3,i); hammer(x,159,z-4,2.3,Math.PI/2+i);
+    gem(x,161.6,z);
+    tile(x+2.5,160,z-15,'crumble',4.5,4.5);
+  }
+  gem(-.5,162.4,-853);
+
+  // 16. Three spring flights with small lateral corrections.
+  gate(0,161,-863);
+  for(let i=0;i<3;i++){
+    const x=i%2?5:0,z=-872-i*23,y=161+i*10;
+    spring(x,y,z);
+    gem(x,y+10,z-4);
+    tile(5-x,y+9,z-13,'stone',8,7,{hasUnderside:true});
+  }
+
+  // 17. The crests of the lifts become the next takeoff points.
+  gate(5,191,-941);
+  for(let i=0;i<7;i++){
+    const x=[9,12,9,5,1,-2,1][i],z=-951-8*i,y=191+i*.85;
+    if(i%2===0) shuttle(x,y,z,1.9,1.55,i*1.5,'y');
+    else {tile(x,y,z,'crumble',4.3,4.3);gem(x,y+2.4,z);}
+  }
+
+  // 18. A chain of grapples separated by shifts of the takeoff lane.
+  gate(4,197,-1009);
+  for(let i=0;i<3;i++){
+    const x=4-i*5,y=198+i*4,z=-1019-i*29;
+    tile(x,y,z,i===1?'crumble':'stone',5.5,5.5);
+    hook(x,y+6,z-10);
+    tile(x,y+3,z-19,'stone',7,7);
+  }
+
+  // 19. The hammers guard the approach to narrow sweepers.
+  gate(-6,210,-1106);
+  tile(-6,210,-1117,'stone',6,7); hammer(-6,210,-1117,2.2);
+  drum(-2,211,-1127,2.75); gem(-2,214,-1127);
+  tile(3,212,-1136,'crumble',4.2,4.2);
+  drum(8,213,-1145,-2.95); gem(8,216,-1145);
+  tile(8,214,-1155,'stone',6,7); hammer(8,214,-1155,2.6,2);
+  drum(3,215,-1165,3); gem(3,218,-1165);
+
+  // 20. Approach a moving orbit from a side shuttle.
+  gate(0,216,-1176);
+  shuttle(0,217,-1186,4,1.9);
+  orbit(-4,218,-1196,3.1,1.7);
+  tile(-8,219,-1206,'crumble'); gem(-8,221.5,-1206);
+  shuttle(-4,220,-1215,2.4,1.85,0,'z');
+  orbit(0,221,-1225,3.1,-1.7);
+  tile(4,222,-1235,'crumble'); gem(4,224.5,-1235);
+  shuttle(8,223,-1244,4,2.1,Math.PI);
+  gem(8,225.5,-1244);
+
+  // 21. Two downhill sprints sweep into a switchback.
+  gate(8,224,-1255);
+  sprint(8,224,-1269);
+  hammer(8,224,-1271,2.65); gem(8,226.5,-1266);
+  tile(4,220,-1286,'stone',6,6);
+  tile(-2,217,-1295,'crumble',4.6,5); gem(-2,219.5,-1295);
+  sprint(-7,214,-1309);
+  hammer(-7,214,-1306,2.8,1); hammer(-7,214,-1314,2.8,2);
+  tile(-7,209,-1327,'stone',6,6); gem(-7,211.5,-1327);
+
+  // 22. Follow the falling tiles in a double wave.
+  gate(-7,210,-1337);
+  [-3,2,7,11,7,2,-3,-7,-3].forEach((x,i)=>{
+    const z=-1346-8*i,y=211+i;
+    tile(x,y,z,i===4?'stone':'crumble',i===4?6:4.2,4.6);
+    if(i%3===1) gem(x,y+2.4,z);
+  });
+
+  // 23. Alternate the vertical launch and the long grapple.
+  gate(1,220,-1420);
+  spring(1,220,-1430); gem(1,230,-1434);
+  tile(5,229,-1443,'stone',7,7);
+  hook(5,235,-1453);
+  tile(5,232,-1462,'stone',7,7);
+  orbit(1,233,-1473,2.6,1.8);
+  spring(-3,234,-1483); gem(-3,244,-1487);
+  tile(-7,243,-1496,'stone',7,7);
+  hook(-7,249,-1506);
+  tile(-7,246,-1515,'stone',7,7);
+
+  // 24. A final lap with all movement types and an exposed last turn.
+  gate(-7,247,-1526);
+  sprint(-7,247,-1540);
+  hammer(-7,247,-1544,2.7,1);
+  tile(-4,248,-1555,'crumble'); gem(-4,250.5,-1555);
+  drum(1,249,-1564,3.05);
+  shuttle(5,250,-1574,3.5,2.1);
+  orbit(7,251,-1585,2.9,-1.8);
+  tile(4,252,-1595,'crumble');
+  hook(4,258,-1605);
+  tile(4,255,-1614,'stone',7,7);
+  spring(0,256,-1624); gem(0,266,-1628);
+  tile(-4,265,-1637,'stone',7,7);
+  drum(-4,266,-1648,-3.1); gem(-4,269,-1648);
+  tile(0,267,-1658,'crumble',4.4,4.4);
+  const goalPlat=tile(0,268,-1670,'goal',15,14,{hasUnderside:true});
   const goalPos = new THREE.Vector3(goalPlat.x, goalPlat.y + goalPlat.h * 0.5 + 1.5, goalPlat.z - 1.5);
 
+  // Keep the distant course out of the mobile renderer. Section membership
+  // uses the fixed layout, independent of each platform's animation phase.
   const sections=new Map();
   for(const piece of [...root.children]){
     const section=Math.floor(-piece.position.z/60);
@@ -640,10 +799,11 @@ export function createParkourCourse(scene, textures) {
         const prevX = p.x, prevY = p.y, prevZ = p.z;
 
         if (p.type === 'moving' && p.moveAxis) {
-          const offset = Math.sin(elapsed * p.moveSpeed + p.movePhase) * p.moveAmp;
-          p.x = p.baseX + (p.moveAxis === 'x' ? offset : 0);
+          const phase=elapsed*p.moveSpeed+p.movePhase;
+          const offset=Math.sin(phase)*p.moveAmp;
+          p.x = p.baseX + (p.moveAxis==='x' || p.moveAxis==='orbit' ? offset : 0);
           p.y = p.baseY + (p.moveAxis === 'y' ? offset : 0);
-          p.z = p.baseZ + (p.moveAxis === 'z' ? offset : 0);
+          p.z = p.baseZ + (p.moveAxis==='orbit' ? Math.cos(phase)*p.moveAmp : p.moveAxis==='z' ? offset : 0);
           p.group.position.set(p.x, p.y, p.z);
         }
 

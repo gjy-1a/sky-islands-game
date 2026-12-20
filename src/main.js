@@ -755,7 +755,7 @@ function selectTitleMode(modeName) {
     glider.setVisible(true);
     runner.setVisible(false);
   } else if (modeName === 'parkour') {
-    startSubtitle.textContent = '化身银发红衣仙子，施展流霞冲刺与牵星飞索，登顶星穹祭坛！';
+    startSubtitle.textContent = '挑战 24 关云阶，乘星环渡船，穿越双锤长廊，登顶星穹祭坛！';
     startBtn.textContent = '开始跑酷';
     startLegend.innerHTML =
       '<span><kbd>WASD</kbd> 移动</span>' +
@@ -784,7 +784,7 @@ function selectTitleMode(modeName) {
   const notes = {
     flight: '信标 ' + beaconsLit + ' / ' + world.beacons.length + '　风晶 ' + crystalsCollected + ' / ' + interactives.totalCrystals,
     stroll: lastStrollIsland.name + '　灵莲 ' + lotusesCollected + ' / ' + interactives.totalLotuses,
-    parkour: hasRun ? parkourCourse.stageNames[currentRun.checkpoint] + '　' + formatTime(currentRun.time, true) : '十二关试炼 · 挑战个人最佳',
+    parkour: hasRun ? parkourCourse.stageNames[currentRun.checkpoint] + '　' + formatTime(currentRun.time, true) : '24 关试炼 · 挑战个人最佳',
   };
   if (journeyStarted && (modeName !== 'parkour' || hasRun)) {
     startBtn.textContent = {flight:'继续飞行', parkour:'继续跑酷', stroll:'继续漫步'}[modeName];
@@ -1031,7 +1031,7 @@ function enterMode(modeName, resetProgress = false,trial=-1) {
     glider.parkOnIsland(startIsl);
     runner.setVisible(true);
     teleportStrollToIsland(startIsl, false);
-    showToast('浮岛漫步', startIsl.name + ' · 图鉴步行，长按流霞闪跨岛', 2.0);
+    showToast('浮岛漫步', startIsl.name + ' · 跳下后推方向滑翔，松开下落', 2.0);
   }
 
   applyModeHUD();
@@ -1093,7 +1093,7 @@ function handleParkourEvent(type, payload) {
     if (activeMode === 'parkour') {
       showToast('云海托回', `已复位至检查点 ${runner.state.checkpointIndex + 1}`, 1.3);
     } else {
-      showToast('花风托回', '已轻盈回到浮岛草坪', 1.3);
+      showToast('花风托回', '已返回最近的落脚点', 1.3);
     }
   } else if (type === 'arrived') {
     if(trail?.points.length) setMoveTarget(trail.points.shift(),trail.at.name);
@@ -1163,33 +1163,36 @@ function drawRadarMinimap() {
   });
 
   if (activeMode === 'parkour') {
-    // Draw Parkour Course Checkpoints & Summit Goal relative to course center (z: 48..-645)
-    const mapX = (wx) => C + wx * 1.35;
-    const first=parkourCourse.checkpoints[0].pos.z;
-    const mapZ=wz=>C+53-(first-wz)*106/(first-parkourCourse.goalPos.z);
-
-    ctx.strokeStyle = 'rgba(255, 224, 150, 0.32)';
-    ctx.lineWidth = 2;
+    // Follow the current section so the 24 checkpoints stay legible.
+    const mapX=wx=>C+wx*1.35;
+    const center=THREE.MathUtils.clamp(runner.state.position.z,parkourCourse.goalPos.z+155,48-155);
+    const mapZ=wz=>C+(wz-center)*.34;
+    ctx.save();
     ctx.beginPath();
-    parkourCourse.checkpoints.forEach((cp, idx) => {
-      const px = mapX(cp.pos.x);
-      const py = mapZ(cp.pos.z);
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
-    ctx.lineTo(mapX(parkourCourse.goalPos.x), mapZ(parkourCourse.goalPos.z));
+    ctx.arc(C,C,60,0,Math.PI*2);
+    ctx.clip();
+    ctx.strokeStyle='rgba(255,224,150,.45)';
+    ctx.lineWidth=2;
+    ctx.beginPath();
+    for(const {pos} of parkourCourse.checkpoints) ctx.lineTo(mapX(pos.x),mapZ(pos.z));
+    ctx.lineTo(mapX(parkourCourse.goalPos.x),mapZ(parkourCourse.goalPos.z));
     ctx.stroke();
-
-    for (const cp of parkourCourse.checkpoints) {
-      ctx.fillStyle = cp.activated ? '#ffd275' : '#78b8d6';
+    for(const p of parkourCourse.platforms){
+      if(Math.abs(p.z-center)>180 || p.type==='checkpoint') continue;
+      ctx.fillStyle=p.type==='bounce'?'#78fff4':p.type==='crumble'?'#ff9c78':'#c1dbe6';
+      ctx.fillRect(mapX(p.x)-1.1,mapZ(p.z)-1,2.2,2);
+    }
+    for(const cp of parkourCourse.checkpoints){
+      ctx.fillStyle=cp.activated?'#ffd275':'#78b8d6';
       ctx.beginPath();
-      ctx.arc(mapX(cp.pos.x), mapZ(cp.pos.z), 3.6, 0, Math.PI * 2);
+      ctx.arc(mapX(cp.pos.x),mapZ(cp.pos.z),3.6,0,Math.PI*2);
       ctx.fill();
     }
-    ctx.fillStyle = '#ff9478';
+    ctx.fillStyle='#ff9478';
     ctx.beginPath();
-    ctx.arc(mapX(parkourCourse.goalPos.x), mapZ(parkourCourse.goalPos.z), 4.8, 0, Math.PI * 2);
+    ctx.arc(mapX(parkourCourse.goalPos.x),mapZ(parkourCourse.goalPos.z),4.8,0,Math.PI*2);
     ctx.fill();
+    ctx.restore();
 
     const rx = mapX(runner.state.position.x);
     const ry = mapZ(runner.state.position.z);
@@ -1334,25 +1337,32 @@ function walkTo(island){
 const travelButton=byId('travel-method');
 travelButton.onclick=()=>{useStairs=!useStairs;drawAtlas();};
 
-function drawAtlas() {
+const chapters=byId('chapters');
+const firstHalf=byId('first-half'),secondHalf=byId('second-half'),formalRun=byId('formal-run');
+firstHalf.onclick=()=>drawAtlas(0);
+secondHalf.onclick=()=>drawAtlas(12);
+formalRun.onclick=()=>enterMode('parkour');
+
+function drawAtlas(start=runner.state.checkpointIndex>=12?12:0) {
+  const training=activeMode==='parkour';
+  chapters.hidden=!training;
   travelButton.hidden=activeMode!=='stroll';
   travelButton.textContent=useStairs?'改为传送':'改为步行';
-  byId('island-list').classList.toggle('training',activeMode==='parkour');
-  if(activeMode==='parkour'){
-    byId('atlas-intro').textContent='任选一关练习，正式进度和最佳纪录会保留。';
-    const buttons=parkourCourse.stageNames.map((name,i)=>{
+  byId('island-list').classList.toggle('training',training);
+  byId('atlas-intro').hidden=training;
+  if(training){
+    document.querySelector('.page-body').scrollTop=0;
+    formalRun.hidden=practice<0;
+    firstHalf.setAttribute('aria-pressed',String(start===0));
+    secondHalf.setAttribute('aria-pressed',String(start===12));
+    const buttons=parkourCourse.stageNames.slice(start,start+12).map((name,n)=>{
+      const i=start+n;
       const btn=document.createElement('button');
       btn.textContent=name;
       btn.classList.toggle('current',i===runner.state.checkpointIndex);
       btn.onclick=()=>enterMode('parkour',false,i);
       return btn;
     });
-    if(practice>=0){
-      const back=document.createElement('button');
-      back.textContent='返回正式挑战';
-      back.onclick=()=>enterMode('parkour');
-      buttons.unshift(back);
-    }
     byId('island-list').replaceChildren(...buttons);
     return;
   }
@@ -1388,7 +1398,7 @@ function showPage(id) {
     byId('touch-guide').textContent = {
       flight: '左侧滑动控制方向与速度，右侧拖动看四周。按住加速消耗风能，翻滚可吸引风晶。靠近信标时点亮，低空时可降落。',
       parkour: '左侧摇杆移动，右侧拖动转向。连续起跳可二段跳，按住流霞闪可连续冲刺。在金色灵珠旁点牵星引即可飞跃。',
-      stroll: '左侧摇杆移动，右侧拖动转向。沿罗盘找灵莲，靠近信标即可点亮。按住流霞闪可连续跨岛，点图鉴沿云梯步行或传送，点御风起飞返回云海。',
+      stroll: '左侧摇杆移动，右侧拖动转向。从高处跳下后保持方向可滑翔，到目标岛上方松开方向下落。按住流霞闪可连续跨岛，点图鉴沿云梯步行或传送，点御风起飞返回云海。',
     }[activeMode];
   }
 }
@@ -1864,7 +1874,7 @@ function checkStrollInteractions() {
   }
 
   // Detect current island name for HUD
-  let curName = '浮空云梯';
+  let curName = runner.state.grounded ? '浮空云梯' : runner.state.gliding ? '滑翔中' : '空中';
   for (const isl of world.islandColliders) {
     if (Math.hypot(p.x - isl.x, p.z - isl.z) < isl.radius * .94 && Math.abs(p.y-isl.y)<12) {
       curName = isl.name;
@@ -1875,7 +1885,12 @@ function checkStrollInteractions() {
   hudSpd.textContent = curName;
 
   // Prompt near parked glider
-  if (glider.state.parked && p.distanceTo(glider.state.position) < 6.5) {
+  if(runner.state.gliding){
+    const below=runner.state.landingIsland;
+    statusBanner.textContent=below ? '下方 · '+below.name+'　松开方向落地' :
+      (touch?'滑翔中 · 摇杆转向，松开下落':'滑翔中 · 方向键转向，松开下落');
+    statusBanner.classList.remove('hidden');
+  } else if (glider.state.parked && p.distanceTo(glider.state.position) < 6.5) {
     statusBanner.textContent = touch ? '轻点御风起飞，重返云海' : '按 L 登上滑翔艇，御风飞向云海';
     statusBanner.classList.remove('hidden');
   } else {
@@ -1993,7 +2008,6 @@ function animate(now) {
   elapsed += dt;
   const freezeActors = state === 'photo';
   const worldDt = freezeActors ? dt * 0.15 : dt;
-  sky.update(dt, elapsed, renderer, camera.position);
   world.update(worldDt, elapsed);
   interactives.update(worldDt, elapsed);
   if (activeMode === 'parkour' && !freezeActors) {
@@ -2204,6 +2218,7 @@ function animate(now) {
     drawRadarMinimap();
   }
 
+  sky.update(dt, elapsed, renderer, camera.position);
   graphics.render();
 }
 

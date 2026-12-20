@@ -1,3 +1,4 @@
+import { STAGE_NAMES } from '../parkour/course.js';
 // Persistent Best Records, Medal Grading & Sky Achievements (localStorage)
 
 const STORAGE_KEY = 'sky_islands_records_v2';
@@ -15,7 +16,7 @@ export function createRecordsManager() {
   let data = {
     bestFlightTime: null,
     bestParkourTime: null,
-    courseLength:12,
+    courseLength:STAGE_NAMES.length,
     bestRingTrialTime: null,
     maxFlightCrystals: 0,
     maxParkourCrystals: 0,
@@ -27,11 +28,12 @@ export function createRecordsManager() {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if(parsed.courseLength!==12){
-        parsed.legacyFiveStageBest=parsed.bestParkourTime;
+      if(parsed.courseLength!==STAGE_NAMES.length){
+        if(parsed.courseLength===12) parsed.legacyTwelveStageBest=parsed.bestParkourTime;
+        else parsed.legacyFiveStageBest=parsed.bestParkourTime;
         parsed.bestParkourTime=null;
         parsed.maxParkourCrystals=0;
-        parsed.courseLength=12;
+        parsed.courseLength=STAGE_NAMES.length;
       }
       data = { ...data, ...parsed, achievements: { ...(parsed.achievements || {}) } };
     }
@@ -102,8 +104,8 @@ export function createRecordsManager() {
   }
 
   function gradeParkour(timeSec, falls) {
-    if (timeSec <= 220 && falls <= 2) return 'S';
-    if (timeSec <= 360 && falls <= 7) return 'A';
+    if (timeSec <= 500 && falls <= 5) return 'S';
+    if (timeSec <= 800 && falls <= 15) return 'A';
     return 'B';
   }
 

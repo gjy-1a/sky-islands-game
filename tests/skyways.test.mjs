@@ -49,11 +49,11 @@ test('all 462 walks between 22 destinations finish without falling',()=>{
 const course=createParkourCourse(scene,new Proxy({},{get:()=>new THREE.Texture()}));
 course.setVisible(true);
 test('stage numbers and collectible locations are distinct',()=>{
-  assert.equal(course.platforms.length,80);
-  assert.equal(course.totalCheckpoints,12);
-  assert.equal(course.totalCrystals,38);
-  assert.equal(course.stageNames.length,12);
-  assert.equal(new Set(course.crystals.map(c=>c.pos.toArray().join(','))).size,38);
+  assert.equal(course.platforms.length,173);
+  assert.equal(course.totalCheckpoints,24);
+  assert.equal(course.totalCrystals,76);
+  assert.equal(course.stageNames.length,24);
+  assert.equal(new Set(course.crystals.map(c=>c.pos.toArray().join(','))).size,76);
   for(const [i,cp] of course.checkpoints.entries()) assert.equal(cp.index,i);
 });
 
@@ -142,4 +142,81 @@ test('held dash crosses open air between main islands, uphill and downhill',()=>
   }
   assert.deepEqual(failures,[]);
   }
+});
+test('freefall only resets below the entire stroll map, even without input',()=>{
+  const s=runner.state;
+  runner.fullReset(spawn(ISLAND_DEFS[6]));
+  const safe=s.position.clone();
+  s.position.set(260,85,270);
+  while(s.position.y>-34){
+    const last=s.position.y;
+    runner.update(1/60,0,neutral,0,null,sound,null,null,terrain);
+    assert.equal(s.falls,0);
+    assert.ok(s.position.y<last);
+  }
+  for(let i=0;i<3 && !s.falls;i++) runner.update(1/60,0,neutral,0,null,sound,null,null,terrain);
+  assert.equal(s.falls,1);
+  assert.ok(s.position.distanceTo(safe)<.01);
+});
+test('jump from the crown to lower islands with direction only, no dash or teleport',()=>{
+  const high=ISLAND_DEFS[6],s=runner.state;
+  for(const fps of [20,30,60]) for(const target of [ISLAND_DEFS[0],ISLAND_DEFS[3],ISLAND_DEFS[4]]){
+    const d=Math.hypot(target.x-high.x,target.z-high.z);
+    const u=(target.x-high.x)/d,v=(target.z-high.z)/d;
+    runner.fullReset(spawn(high,u*high.radius*.88,v*high.radius*.88));
+    for(let i=0;i<fps;i++)runner.update(1/fps,i/fps,neutral,0,null,sound,null,null,terrain);
+    assert.ok(s.grounded);
+    s.queuedJump=true;
+    let glided=false;
+    for(let i=0;i<fps*16;i++){
+      const x=target.x-s.position.x,z=target.z-s.position.z;
+      const len=Math.hypot(x,z);
+      const input=len<target.radius*.50?neutral:{...neutral,right:x/len,forward:-z/len};
+      runner.update(1/fps,i/fps,input,0,null,sound,null,null,terrain);
+      glided ||= s.gliding;
+      if(s.grounded && s.landingIsland===target)break;
+    }
+    assert.ok(glided && !s.falls && s.grounded && s.landingIsland===target,
+      [target.name,fps,s.falls,s.position.toArray()].join(' '));
+  }
+});
+test('every practice gate restores the correct platform, including the old finish',()=>{
+  const s=runner.state;
+  for(const cp of course.checkpoints){
+    course.reset(cp.index);
+    const start=cp.pos.clone().add(new THREE.Vector3(0,.85,0));
+    runner.fullReset(start);
+    s.checkpointIndex=cp.index;
+    for(let i=0;i<30;i++){
+      course.update(1/60,i/60,s.position.z);
+      runner.update(1/60,i/60,neutral,0,course,sound);
+    }
+    assert.equal(s.standingPlat.type,'checkpoint');
+    assert.equal(s.standingPlat.group.parent.visible,true);
+    assert.equal(s.checkpointIndex,cp.index);
+    assert.equal(course.checkpoints.filter(c=>c.activated).length,cp.index+1);
+    s.position.y=start.y-29;
+    runner.update(1/60,1,neutral,0,course,sound);
+    assert.equal(s.falls,1);
+    assert.ok(s.position.distanceTo(start)<.01);
+  }
+  runner.fullReset(course.goalPos);
+  let goal=false;
+  runner.update(1/60,0,neutral,0,course,sound,type=>{if(type==='goal')goal=true});
+  assert.ok(goal);
+});
+test('old 12-stage times and 24-stage times remain separate',async()=>{
+  const {createRecordsManager}=await import('../src/ui/records.js');
+  let json=JSON.stringify({courseLength:12,bestParkourTime:150,achievements:{first_beacon:123}});
+  globalThis.window={localStorage:{getItem:()=>json,setItem:(_,raw)=>{json=raw;}}};
+  try {
+    const manager=createRecordsManager();
+    assert.equal(manager.getData().bestParkourTime,null);
+    assert.equal(manager.getData().legacyTwelveStageBest,150);
+    manager.recordParkourWin(350,50);
+    const restored=createRecordsManager().getData();
+    assert.equal(restored.bestParkourTime,350);
+    assert.equal(restored.legacyTwelveStageBest,150);
+    assert.equal(restored.achievements.first_beacon,123);
+  } finally { delete globalThis.window; }
 });

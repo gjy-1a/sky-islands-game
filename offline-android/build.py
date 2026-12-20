@@ -12,7 +12,7 @@ Path = pathlib.Path
 here = Path(__file__).resolve().parent
 root = here.parent
 parser = argparse.ArgumentParser()
-parser.add_argument("--out", type=Path, default=root / "release-apk" / "SkyIslands-1.2.0.apk")
+parser.add_argument("--out", type=Path, default=root / "release-apk" / "SkyIslands-1.3.0.apk")
 parser.add_argument("--keystore", type=Path, required=True)
 parser.add_argument("--alias", default="skyislands")
 args = parser.parse_args()
